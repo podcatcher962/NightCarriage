@@ -7,7 +7,7 @@
 
 不注册、没有信息流、不给你推荐东西。安卓 App 一个，网页版一个，网页版不用装。
 
-![深色界面](docs/shot-dark.png)
+![浅色界面](docs/shot-light.png)
 
 ---
 
@@ -29,17 +29,17 @@
 - **定时 15～90 分钟。** 最后二十秒音量线性收掉，不是掐断，不至于被那一下惊醒。
 - **断点续听。** 每条听到哪儿都记着。关掉软件、手机重启、系统清后台，点开同一条接着放。
 - **进度条能拖。** 想回到刚才那段听着舒服的地方，直接拖过去。
-- **深浅两套、中英双语。** 语言开关就在标题栏，切换时正在放的不会断。
+- **默认浅色，深色随时切，中英双语。** 语言开关就在标题栏，切换时正在放的不会断。
 - **网页版。** 同样 16 段，每段六分钟，普通 HTML 音频，不用装、不用登录。
   <https://podcatcher962.github.io/nightcarriage/>
 
 ## 本版实测
 
-1.2.0 在红米 K80（Android 15 / 澎湃 OS）上实测：
+1.2.1 在红米 K80（Android 15 / 澎湃 OS）上实测：
 
 | | |
 |---|---|
-| 安装包 | 93,776,183 字节（89.4 MB），versionCode 10200，minSdk 23 |
+| 安装包 | 93,776,183 字节（89.4 MB），versionCode 10201，minSdk 23 |
 | 样本 | 16 × 20:00，ogg 24 kHz 单声道 30 kbps，每条约 4.9 MB |
 | 网页版 | 16 × 6:00，AAC-LC 32 kbps 单声道，共 22.8 MB |
 | 淡出曲线 | 最后 20 秒平均电平：−31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → 静音 |
@@ -68,7 +68,7 @@
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk-17
-python tools/build_apk.py 1.2.0 10200
+python tools/build_apk.py 1.2.1 10201
 ```
 
 签名从 `NIGHT_KS`、`NIGHT_KS_PASS`、`NIGHT_KS_ALIAS` 三个环境变量读；不设就用 SDK 自带的

@@ -8,7 +8,7 @@ looped until morning.
 
 No account, no feed, no recommendations. An Android app, and a web page that needs no install.
 
-![Night theme](docs/shot-dark.png)
+![Light theme](docs/shot-light.png)
 
 ---
 
@@ -34,18 +34,18 @@ point it at.
 - **Resume.** Each recording remembers where you stopped. Close the app, reboot, or let the system
   clear it from memory — tap the same recording and it carries on.
 - **Draggable progress bar.** Jump anywhere in a track.
-- **Dark and light, 中文 / English.** The language toggle sits in the title bar; switching never
+- **Light by default, dark on demand, 中文 / English.** The language toggle sits in the title bar; switching never
   interrupts playback.
 - **Web version.** The same 16 samples, six minutes each, AAC over plain HTML audio — no install,
   no login. <https://podcatcher962.github.io/nightcarriage/>
 
 ## Measured in this build
 
-Numbers from the 1.2.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.2.1 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,776,183 B (89.4 MiB), versionCode 10200, minSdk 23 |
+| APK | 93,776,183 B (89.4 MiB), versionCode 10201, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
 | Fade-out | mean level over the last 20 s: −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent |
@@ -75,7 +75,7 @@ Requirements:
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk-17
-python tools/build_apk.py 1.2.0 10200
+python tools/build_apk.py 1.2.1 10201
 ```
 
 Signing is read from `NIGHT_KS`, `NIGHT_KS_PASS` and `NIGHT_KS_ALIAS`; without them the script

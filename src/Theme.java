@@ -6,14 +6,14 @@ import android.content.SharedPreferences;
 /**
  * 配色与语言。
  *
- * 只做两套：深色（默认，睡着前用）、浅色（白天看清单用）。
- * 没有「跟随系统」——夜间助眠软件，跟随系统往往在半夜被系统切成浅色，刺眼。
+ * 只做两套：浅色（默认，干净、截图和演示都用这套）、深色（睡前用，不刺眼）。
+ * 没有「跟随系统」——半夜系统把界面切成白色最难受，这件事让人自己决定。
  *
  * 改动后 Activity 直接 recreate()，不去做逐控件换色，省得漏。
  */
 public class Theme {
 
-    public static boolean dark = true;
+    public static boolean dark = false;
     public static String lang = "zh";
 
     /** 换算出来的颜色，Activity 直接读 */
@@ -21,7 +21,7 @@ public class Theme {
 
     public static void load(Context c) {
         SharedPreferences sp = c.getSharedPreferences("yeche", Context.MODE_PRIVATE);
-        dark = sp.getBoolean("dark", true);
+        dark = sp.getBoolean("dark", false);
         lang = sp.getString("lang", "zh");
         apply();
     }
