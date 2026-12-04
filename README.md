@@ -45,7 +45,7 @@ Numbers from the 1.2.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,776,183 B (93.8 MB), versionCode 10200, minSdk 23 |
+| APK | 93,776,183 B (89.4 MiB), versionCode 10200, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
 | Fade-out | mean level over the last 20 s: −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent |
