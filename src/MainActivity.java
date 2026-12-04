@@ -42,6 +42,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -156,6 +157,7 @@ public class MainActivity extends Activity {
         final int play = in == null ? -1 : in.getIntExtra("play", -1);
         final int sleep = in == null ? -1 : in.getIntExtra("sleep", -1);
         final String open = in == null ? null : in.getStringExtra("open");
+        final String imp = in == null ? null : in.getStringExtra("imp");
         wantSleep = sleep;
         ui.postDelayed(new Runnable() {
             @Override
@@ -167,6 +169,7 @@ public class MainActivity extends Activity {
                     render();
                 }
                 if (play >= 0 && play < samples.size()) startTrack(samples.get(play));
+                if (imp != null) scanPath(imp);   // 支持 / 截图用：-e imp /sdcard/Download/xxx
                 if (sleep > 0) {
                     if (PlayerService.I != null) PlayerService.I.setSleep(sleep);
                     refreshBar();
@@ -1246,8 +1249,61 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void walk(Uri tree, String docId, List<Track> out, int depth) {
-        if (depth > 6 || out.size() >= 500) return;
+    /**
+     * 按绝对路径直接读一个目录，绕过系统的文件夹选择器。
+     *
+     * 只给调试与截图用（`am start -e imp /sdcard/xxx`）：有些机型把 adb 的
+     * 模拟点击封掉了，选择器点不动，用它把列表铺出来看渲染结果。
+     * 正常使用仍然走 walk() 那条 SAF 路径，权限留在系统那边。
+     */
+    private void scanPath(final String dir) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Track> out = new ArrayList<Track>();
+                walkFile(new File(dir), out, 0);
+                for (Track t : out) t.sec = readDuration(t.uri);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        mine.clear();
+                        mine.addAll(out);
+                        tab = 1;
+                        paintTabs();
+                        render();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void walkFile(File d, List<Track> out, int depth) {
+        if (d == null || depth > 6 || out.size() >= 500) return;
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        Arrays.sort(fs);
+        for (File f : fs) {
+            if (f.isDirectory()) {
+                walkFile(f, out, depth + 1);
+                continue;
+            }
+            String name = f.getName();
+            if (!isAudio(name, null)) continue;
+            Track t = new Track();
+            t.uri = Uri.fromFile(f);
+            t.name = cleanName(name);
+            t.size = f.length();
+            Rail.R rr = Rail.parse(name);
+            if (rr != null) {
+                t.name = rr.title;
+                t.desc = rr.sub;
+            }
+            out.add(t);
+            if (out.size() >= 500) break;
+        }
+    }
+
+    private void walk(Uri tree, String docId, List<Track> out, int depth) {        if (depth > 6 || out.size() >= 500) return;
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         Cursor c = null;
         try {

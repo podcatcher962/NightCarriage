@@ -46,9 +46,13 @@ public class Rail {
     private static final Pattern P_LINE =
             Pattern.compile("([\\u4e00-\\u9fa5]{2,12}(?:\\s*\\+\\s*[\\u4e00-\\u9fa5]{2,12}){1,12})");
 
+    /** 车次后面直接跟的线路名：京云高铁 / 京九铁路 / 沪宁城际。 */
+    private static final Pattern P_LINE2 =
+            Pattern.compile("([\\u4e00-\\u9fa5]{2,8}(?:高铁|铁路|城际|高速|专线))");
+
     /** 站名尾巴上的行政/设施后缀，按长度从长到短试。 */
     private static final String[] TAIL = {
-            "汽车客运站", "汽车站", "客运站", "火车站", "高铁站", "联络线", "线路", "站"
+            "汽车客运站", "汽车站", "客运站", "火车站", "高铁站", "全程", "联络线", "线路", "站"
     };
 
     private static final String[] AUDIO = {
@@ -125,6 +129,19 @@ public class Rail {
         Matcher ml = P_LINE.matcher(t);
         if (ml.find()) {
             line = plus(ml.group(1));
+        }
+        if (line == null) {
+            // 车次后面紧跟的线路名（G1234云岭-雪原2026年1月京云高铁 → 京云高铁）。
+            // 命中的串里要是含着起讫站名，说明切歪了，宁可不写也不猜。
+            Matcher ml2 = P_LINE2.matcher(t);
+            while (ml2.find()) {
+                String cand = ml2.group(1).trim();
+                if (from != null && (cand.contains(from) || cand.contains(to))) continue;
+                if (cand.length() >= 2) {
+                    line = cand;
+                    break;
+                }
+            }
         }
         if (line == null) {
             // 车次前面的那截，没有车次就用起讫前面那截（公交线路名常在这里）
