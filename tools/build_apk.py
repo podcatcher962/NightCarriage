@@ -120,9 +120,33 @@ def stage_sources():
     return src
 
 
+def ensure_debug_keystore():
+    """Make ~/.android/debug.keystore if there is none.
+
+    The SDK stopped shipping one years ago, so a fresh clone on a machine
+    without Android Studio fails at the first command with a missing file.
+    Generate the standard debug key instead and carry on.
+    """
+    if os.environ.get("NIGHT_KS") or os.path.exists(KS):
+        return
+    keytool = os.path.join(JDK, "bin", "keytool")
+    if os.name == "nt" and os.path.exists(keytool + ".exe"):
+        keytool += ".exe"
+    d = os.path.dirname(KS)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    print("没有 debug keystore，生成一个：%s" % KS)
+    sh([keytool, "-genkeypair", "-keystore", KS, "-storepass", "android",
+        "-alias", "androiddebugkey", "-keypass", "android",
+        "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+        "-dname", "CN=Android Debug,O=Android,C=US"])
+
+
 def main():
     os.environ["JAVA_HOME"] = JDK
     os.environ["ANDROID_HOME"] = SDK
+
+    ensure_debug_keystore()
 
     for p in (JAVAC, AAPT2, D8, ZIPALIGN, APKSIGNER, ANDROID_JAR, KS):
         if not os.path.exists(p):
