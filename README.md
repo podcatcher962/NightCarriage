@@ -1,2 +1,114 @@
-# NightCarriage
-夜车厢 · Night Carriage — 躺着听完的长录音播放器：二十分钟到一小时的环境录音，循环到天亮；定时淡出、断点续听、导入自己的录音。安卓 + 网页，平时离线，MIT
+# Night Carriage
+
+**English** ｜ [简体中文](README.zh-CN.md)
+
+One long sound, played to the end. Twenty minutes to an hour of continuous field recording — a
+sleeper car, a rain-soaked platform, a bus at night — mixed so there is no seam to notice, then
+looped until morning.
+
+No account, no feed, no recommendations. An Android app, and a web page that needs no install.
+
+![Night theme](docs/shot-dark.png)
+
+---
+
+## What it is
+
+Most players either stop at the end of a track, skip from one to the next, or start recommending
+things at you. At bedtime none of that is what you want. This one does a single thing: one long
+sound, played to the end, then started again without a gap you can hear.
+
+Everything is local. Your recordings stay where they are — the app only reads the folders you
+point it at.
+
+## What's inside
+
+- **16 samples, each exactly 20:00.** Mixed from CC0 field recordings (see
+  [samples/CREDITS.md](samples/CREDITS.md) for all 48 sources, one line each). Sleeper car, rainy
+  platform, summer window, stove and piano, rain on the roof, café, water and wind, metro, thunder,
+  bus, station hall, mall, nocturne, strings, music box, piano with rain.
+- **Import your own.** Pick a folder (or several) with long recordings in it — trains, metro rides,
+  audiobooks, anything. They go on their own tab, kept apart from the samples.
+- **Timer, 15 to 90 minutes.** Over the last twenty seconds the volume comes down in a straight
+  line instead of cutting off, so the ending does not wake you.
+- **Resume.** Each recording remembers where you stopped. Close the app, reboot, or let the system
+  clear it from memory — tap the same recording and it carries on.
+- **Draggable progress bar.** Jump anywhere in a track.
+- **Dark and light, 中文 / English.** The language toggle sits in the title bar; switching never
+  interrupts playback.
+- **Web version.** The same 16 samples, six minutes each, AAC over plain HTML audio — no install,
+  no login. <https://podcatcher962.github.io/nightcarriage/>
+
+## Measured in this build
+
+Numbers from the 1.2.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+
+| | |
+|---|---|
+| APK | 93,776,183 B (93.8 MB), versionCode 10200, minSdk 23 |
+| Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
+| Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
+| Fade-out | mean level over the last 20 s: −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent |
+| Resume | played to 2:20, process killed with `force-stop`, reopened at 3:24 and kept playing |
+
+The fade was measured by recording the device's own audio output with `scrcpy
+--audio-source=output` and running `volumedetect` over it in five-second slices, not by ear.
+
+## Install
+
+Grab the APK from [Releases](../../releases/latest). Android 6.0 and up. There is no
+`armeabi`/`x86` split — one universal APK.
+
+The first launch unpacks the built-in samples (94 MB) into the app's own directory, which takes a
+few seconds on an older phone; it runs in the background and shows a line of text while it does.
+
+## Build from source
+
+The project avoids Gradle on purpose — it is six Java files and a handful of resources, and a
+hand-rolled `javac → d8 → aapt2 → apksigner` chain builds it in a few seconds.
+
+Requirements:
+
+- JDK 17
+- Android SDK with `build-tools;34.0.0` and `platforms;android-34`
+
+```sh
+export ANDROID_SDK_ROOT=/path/to/android-sdk
+export JAVA_HOME=/path/to/jdk-17
+python tools/build_apk.py 1.2.0 10200
+```
+
+Signing is read from `NIGHT_KS`, `NIGHT_KS_PASS` and `NIGHT_KS_ALIAS`; without them the script
+falls back to the SDK's debug keystore, which is fine for testing but cannot upgrade an
+officially-signed install. The release APK is signed with a key that is not in this repository,
+and never will be.
+
+The app targets API 34 and asks for `INTERNET` for exactly one reason — see below.
+
+**The 94 MB of bundled audio is not in this repository.** `src/assets/samples/` is left out on
+purpose: it would make every clone four times larger than the code. A build from this source runs
+fine — it just opens with an empty Samples tab, so import a folder of your own recordings instead.
+If you want to rebuild the shipped set, `samples/CREDITS.md` lists every source one by one.
+
+## What it does not do
+
+- **No storage permission.** Only the folders you pick through the system picker are ever read.
+  No full-disk scan, no renaming, no moving, no deleting.
+- **No account, no tracking, no ads, no in-app purchases.**
+- **Offline by default.** Playback, importing and the docs all work in airplane mode. The one
+  exception is *About → Check for updates*: only when you tap it does the app ask GitHub for a
+  version number — once, with no identifier attached and nothing from your device sent along.
+  Don't tap it and it never goes online.
+- It does not diagnose or treat anything. Ambient sound is not a medical device.
+
+## Licence
+
+Code is MIT — see [LICENSE](LICENSE). Keep the copyright line and the author's name.
+
+The bundled audio is **not** covered by MIT. Each recording keeps its own licence; all of them are
+CC0 1.0 or public domain, which permits commercial use, modification and redistribution without
+attribution. They are listed anyway, per item, in [samples/CREDITS.md](samples/CREDITS.md) — with a
+link to each original page so anyone can check.
+
+No NC or ND material is used anywhere, because the samples are cut and cross-faded into loops and
+an ND licence would forbid exactly that.
