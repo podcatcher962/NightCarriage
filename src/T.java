@@ -19,6 +19,7 @@ public class T {
             "check_update", "checking", "update_new", "update_same",
             "update_fail", "download_install", "later", "open_browser",
             "update_from", "downloading", "need_install_perm", "go_settings",
+            "note_rail",
     };
 
     private static final String[] ZH = {
@@ -45,6 +46,7 @@ public class T {
             "开始下载，下完会跳出来让你安装",
             "系统要先允许「安装未知应用」。去设置里打开，回来再点一次就行。",
             "去设置",
+            "认得出车次和起讫的，标题会自动整理；认不出的照原样。",
     };
 
     private static final String[] EN = {
@@ -77,6 +79,7 @@ public class T {
             "Android needs permission to install apps from this source. Open Settings, "
                     + "allow it, then come back and tap Download and install again.",
             "Open settings",
+            "Where a train number and two stations are recognised, the title is tidied up.",
     };
 
     public static String s(String k) {

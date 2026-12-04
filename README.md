@@ -29,6 +29,11 @@ point it at.
   bus, station hall, mall, nocturne, strings, music box, piano with rain.
 - **Import your own.** Pick a folder (or several) with long recordings in it — trains, metro rides,
   audiobooks, anything. They go on their own tab, kept apart from the samples.
+- **Train numbers in the file name are tidied up.** `G3073上海虹桥-广州东2026年2月沪苏湖+合杭+杭昌+昌赣+赣深+甬广.mp3`
+  shows up as two lines: `G3073 · 上海虹桥—广州东` and `2026年2月 · 沪苏湖 + 合杭 + 杭昌 + 昌赣 + 赣深 + 甬广`.
+  It picks out the train number, the two stations, the month and a plus-separated route list.
+  **Anything it does not recognise is left exactly as it was** — no guessing. Display only:
+  files are never renamed or written to.
 - **Timer, 15 to 90 minutes.** Over the last twenty seconds the volume comes down in a straight
   line instead of cutting off, so the ending does not wake you.
 - **Resume.** Each recording remembers where you stopped. Close the app, reboot, or let the system
@@ -41,11 +46,11 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.2.1 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.3.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,776,183 B (89.4 MiB), versionCode 10201, minSdk 23 |
+| APK | 93,780,279 B (89.4 MiB), versionCode 10300, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
 | Fade-out | mean level over the last 20 s: −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent |
@@ -75,7 +80,7 @@ Requirements:
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk-17
-python tools/build_apk.py 1.2.1 10201
+python tools/build_apk.py 1.3.0 10300
 ```
 
 Signing is read from `NIGHT_KS`, `NIGHT_KS_PASS` and `NIGHT_KS_ALIAS`; without them the script

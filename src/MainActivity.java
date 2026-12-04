@@ -516,6 +516,14 @@ public class MainActivity extends Activity {
             return;
         }
         head(T.s("head_m"));
+        boolean anyRail = false;
+        for (Track t : mine) {
+            if (t.desc != null && t.desc.length() > 0) {
+                anyRail = true;
+                break;
+            }
+        }
+        if (anyRail) note(T.s("note_rail"));
         for (Track t : mine) listBox.addView(row(t));
         Button other = flat(T.s("imp2"), Theme.ACC, 12);
         other.setOnClickListener(new View.OnClickListener() {
@@ -1264,6 +1272,13 @@ public class MainActivity extends Activity {
                 t.uri = DocumentsContract.buildDocumentUriUsingTree(tree, cid);
                 t.name = cleanName(name);
                 t.size = size;
+                // 文件名里有车次和起讫就整理成「G3073 · 上海虹桥—广州东」，
+                // 少一个字都不动，见 Rail.java
+                Rail.R rr = Rail.parse(name);
+                if (rr != null) {
+                    t.name = rr.title;
+                    t.desc = rr.sub;
+                }
                 out.add(t);
                 if (out.size() >= 500) break;
             }
