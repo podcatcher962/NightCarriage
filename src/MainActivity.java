@@ -854,6 +854,15 @@ public class MainActivity extends Activity {
             }
         }));
         sheet(card, true);
+
+        // 支持/截图用：带 --ei dl 1 就直接开始下载，省得在真机上点
+        if (getIntent() != null && getIntent().getIntExtra("dl", 0) == 1) {
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    startDownload(info.apk, tag);
+                }
+            }, 800);
+        }
     }
 
     private void showSame() {

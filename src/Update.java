@@ -166,12 +166,30 @@ public class Update {
         }
     }
 
-    /** release 正文里前几行就够；太长不看，弹窗也塞不下 */
+    /**
+     * release 正文是 Markdown，直接塞进 TextView 会看到一堆 ## 和 **。
+     * 这里只做「变成人话」的清理：去标题井号、去加粗星号、列表改成中点、
+     * 链接只留文字。不做真正的渲染——弹窗里不需要。
+     */
     private static String shortNotes(String b) {
         if (b == null) return "";
-        b = b.trim();
-        if (b.length() > 260) b = b.substring(0, 260) + "…";
-        return b;
+        b = b.replace("[English](README.md)", "").replace("**", "").replace("__", "");
+        b = b.replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1");
+
+        StringBuilder sb = new StringBuilder();
+        for (String line : b.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) {
+                sb.append('\n');
+                continue;
+            }
+            if (t.startsWith("#") || t.startsWith("---") || t.startsWith("===")) continue;
+            if (t.startsWith("- ") || t.startsWith("* ")) t = "· " + t.substring(2);
+            sb.append(t).append('\n');
+        }
+        String out = sb.toString().replaceAll("\n{3,}", "\n\n").trim();
+        if (out.length() > 300) out = out.substring(0, 300) + "…";
+        return out;
     }
 
     public static int[] nums(String s) {
