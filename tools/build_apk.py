@@ -177,12 +177,18 @@ def main():
     if not classes:
         raise SystemExit("javac 没产出任何 .class")
 
-    # 3. dex — feed every .class in, or anonymous inner classes miss the dex
-    #    and the app crashes the moment that code path runs.
+    # 3. dex — 先把所有 .class 打成一个 jar 再喂给 d8。
+    #    Windows 的命令行上限是 32767 字符，匿名类一多，光是类名列表就超了；
+    #    打成一个 jar 只剩一个参数，也顺便让 d8 自己决定要不要合 dex。
+    jar_tool = os.path.join(JDK, "bin", "jar")
+    if os.name == "nt" and os.path.exists(jar_tool + ".exe"):
+        jar_tool += ".exe"
+    cjar = os.path.join(work, "classes.jar")
+    sh([jar_tool, "cf", cjar, "-C", cls_dir, "."])
     dex_dir = os.path.join(work, "dex")
     os.makedirs(dex_dir, exist_ok=True)
     sh([D8, "--release", "--min-api", "23", "--lib", ANDROID_JAR,
-        "--output", dex_dir] + classes)
+        "--output", dex_dir, cjar])
 
     # 4. resources
     res_zip = os.path.join(work, "res.zip")

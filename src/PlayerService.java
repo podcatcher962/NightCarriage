@@ -5,12 +5,23 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.net.Uri;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
 import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -31,6 +42,10 @@ import java.util.List;
  *
  * ★ 清单（上一段/下一段）放在服务里而不是界面里：界面 recreate()（切主题、
  *   切语言）之后服务还在放，清单不能跟着界面一起丢。
+ *
+ * ★ 1.4.0 起它不再只是「自己能放」，而是「系统认得的播放器」：
+ *   MediaSession 让锁屏、蓝牙耳机、车机都能按，音频焦点让来电和导航能插话，
+ *   耳机一拔就停。这三件事用户不会夸你，但缺了会被卸载。
  */
 public class PlayerService extends Service {
 
@@ -57,11 +72,31 @@ public class PlayerService extends Service {
     private int sleepMin = 0;
     private long sleepAt = 0L;
 
+    /** 「这段播完就停」：播放到本条结尾时停，不续下一条 */
+    private boolean stopAfter = false;
+
+    // ------------------------------------------------------------ 系统那一边
+
+    private AudioManager am;
+    private AudioFocusRequest focusReq;
+    /** 0 = 没丢过焦点，1 = 短暂丢失（来电/导航），2 = 被别的播放器永久抢走 */
+    private int focusLoss = 0;
+
+    private MediaSession session;
+
+    private SensorManager sm;
+    private boolean flipOn = true;
+    /** 刚恢复播放的两秒半里不判翻面，免得扣着手机点播放立刻又被自己停掉 */
+    private long flipArmAt = 0L;
+    private long faceDownAt = 0L;
+    private boolean faceStopped = false;
+
     private final Runnable sleepRun = new Runnable() {
         @Override
         public void run() {
             sleepMin = 0;
             sleepAt = 0L;
+            stopAfter = false;
             pause();
             setVol(1f);
             push();
@@ -72,7 +107,10 @@ public class PlayerService extends Service {
     private final Runnable posRun = new Runnable() {
         @Override
         public void run() {
-            if (playing) savePos();
+            if (playing) {
+                savePos();
+                syncSession();
+            }
             h.postDelayed(this, 5000);
         }
     };
@@ -99,13 +137,173 @@ public class PlayerService extends Service {
         }
     };
 
+    // ------------------------------------------------------------ 焦点与插拔
+
+    /**
+     * 别人要说话就让路。区分「暂时」和「永久」：
+     * 来电、导航播报是暂时的，说完了接着放；被另一个播放器抢走就是永久的，
+     * 别跟人抢，等用户自己点。
+     */
+    private final AudioManager.OnAudioFocusChangeListener afListener =
+            new AudioManager.OnAudioFocusChangeListener() {
+                @Override
+                public void onAudioFocusChange(int f) {
+                    if (f == AudioManager.AUDIOFOCUS_LOSS) {
+                        focusLoss = 2;
+                        pause();
+                    } else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        focusLoss = 1;
+                        pause();
+                    } else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        setVol(0.25f);
+                    } else if (f == AudioManager.AUDIOFOCUS_GAIN) {
+                        setVol(1f);
+                        if (focusLoss == 1) {
+                            focusLoss = 0;
+                            resume();
+                        } else {
+                            focusLoss = 0;
+                        }
+                    }
+                }
+            };
+
+    private boolean grabFocus() {
+        if (am == null) return true;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (focusReq == null) {
+                    focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build())
+                            .setOnAudioFocusChangeListener(afListener)
+                            .setWillPauseWhenDucked(false)
+                            .build();
+                }
+                return am.requestAudioFocus(focusReq) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            }
+            return am.requestAudioFocus(afListener, AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private void dropFocus() {
+        try {
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (focusReq != null) am.abandonAudioFocusRequest(focusReq);
+            } else {
+                am.abandonAudioFocus(afListener);
+            }
+        } catch (Throwable ignored) {
+        }
+        focusLoss = 0;
+    }
+
+    /**
+     * 耳机一拔，声音就转到外放。夜里这一点特别要命：
+     * 一屋子人都会被吵醒。收到这个广播直接停。
+     */
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent in) {
+            if (in == null) return;
+            if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(in.getAction())) return;
+            if (playing) {
+                faceStopped = true;   // 别让翻面逻辑接着把它当成「用户扣下了手机」
+                pause();
+            }
+        }
+    };
+
+    private void regNoisy() {
+        try {
+            IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(noisy, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(noisy, f);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ 翻面就停
+
+    /**
+     * 睡前把手机往枕边一扣就停，比摸黑找那个暂停键好。
+     *
+     * 只在播放时监听（五赫兹，几乎不耗电），停下就摘掉，所以不会通宵采样。
+     * 判断用重力 z 轴：屏幕朝下约 -9.8，朝上约 +9.8；要连续朝下 1.5 秒才算，
+     * 拿起来翻个身的瞬间不会被误判。
+     */
+    private final SensorEventListener flipLis = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent e) {
+            if (e == null || e.values == null || e.values.length < 3) return;
+            float z = e.values[2];
+            long now = System.currentTimeMillis();
+            if (now < flipArmAt) {
+                faceDownAt = 0L;
+                return;
+            }
+            if (z < -8.0f) {
+                if (faceDownAt == 0L) {
+                    faceDownAt = now;
+                } else if (!faceStopped && playing && now - faceDownAt > 1500L) {
+                    faceStopped = true;
+                    pause();
+                }
+            } else {
+                faceDownAt = 0L;
+                // 翻回来（屏幕朝上）才允许下一次触发
+                if (z > 4.0f) faceStopped = false;
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor s, int a) {
+        }
+    };
+
+    private void flipStart() {
+        faceDownAt = 0L;
+        flipArmAt = System.currentTimeMillis() + 2500L;
+        if (!flipOn || sm == null) return;
+        try {
+            Sensor s = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (s != null) sm.registerListener(flipLis, s, SensorManager.SENSOR_DELAY_NORMAL);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void flipStop() {
+        faceDownAt = 0L;
+        if (sm == null) return;
+        try {
+            sm.unregisterListener(flipLis);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ 生命周期
+
     @Override
     public void onCreate() {
         super.onCreate();
         I = this;
         Theme.load(this);
         sp = getSharedPreferences("yeche", MODE_PRIVATE);
+        am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        flipOn = sp.getBoolean("flip", true);
         makeChannel();
+        mkSession();
+        regNoisy();
         try {
             startForeground(NID, notif("夜车厢", ""));
         } catch (Throwable ignored) {
@@ -131,6 +329,7 @@ public class PlayerService extends Service {
             } else if ("stop".equals(cmd)) {
                 sleepMin = 0;
                 sleepAt = 0L;
+                stopAfter = false;
                 h.removeCallbacks(sleepRun);
                 release();
                 playing = false;
@@ -138,9 +337,19 @@ public class PlayerService extends Service {
                 stopForeground(true);
                 stopSelf();
                 return START_NOT_STICKY;
+            } else if ("stoptrack".equals(cmd)) {
+                // 自测用：不必等二十分钟，配合下面的 seek 就能验「播完就停」
+                setSleepStopTrack();
             }
 
+            // 自测用：直接跳到一个位置，验证淡出和结尾停止
+            int seek = it.getIntExtra("seek", -1);
+            if (seek >= 0) seekTo(seek);
+
             int sl = it.getIntExtra("sleep", -1);
+            if (it.hasExtra("stoptrack")) {
+                stopAfter = true;
+            }
 
             ArrayList<String> us = it.getStringArrayListExtra("uris");
             ArrayList<String> ts = it.getStringArrayListExtra("titles");
@@ -175,7 +384,7 @@ public class PlayerService extends Service {
         return null;
     }
 
-    // ---------------------------------------------------------------- 播放
+    // ------------------------------------------------------------ 播放
 
     private void playAt(int i) {
         if (i < 0 || i >= uris.size()) return;
@@ -185,13 +394,15 @@ public class PlayerService extends Service {
         String title = titles.get(i);
         try {
             release();
+            grabFocus();
             mp = new MediaPlayer();
             mp.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
             mp.setDataSource(this, Uri.parse(u));
-            mp.setLooping(looping);
+            // 设了「这段播完就停」就别循环，否则 onCompletion 永远不会来
+            mp.setLooping(looping && !stopAfter);
             mp.prepare();
             mp.setVolume(1f, 1f);   // 上一条可能正淡出到一半，别让新的一条跟着小
             int at = resumeAt(u);
@@ -203,12 +414,21 @@ public class PlayerService extends Service {
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer m) {
+                    if (stopAfter) {
+                        stopAfter = false;
+                        playing = false;
+                        setVol(1f);
+                        savePos();
+                        push();
+                        return;
+                    }
                     if (!looping) {
                         playing = false;
                         push();
                     }
                 }
             });
+            flipStart();
             push();
         } catch (Throwable e) {
             curTitle = T.s("err") + ": " + title;
@@ -256,10 +476,13 @@ public class PlayerService extends Service {
         } catch (Throwable ignored) {
         }
         playing = false;
+        flipStop();
+        savePos();
         push();
     }
 
     public void resume() {
+        grabFocus();
         try {
             if (mp != null) {
                 mp.start();
@@ -267,6 +490,7 @@ public class PlayerService extends Service {
             }
         } catch (Throwable ignored) {
         }
+        if (playing) flipStart();
         push();
     }
 
@@ -276,6 +500,19 @@ public class PlayerService extends Service {
 
     public boolean isLooping() {
         return looping;
+    }
+
+    /** 当前这条的 Uri，界面要靠它找标记 */
+    public String currentUri() {
+        if (idx < 0 || idx >= uris.size()) return null;
+        return uris.get(idx);
+    }
+
+    /** 翻面暂停开关，改了立刻生效 */
+    public void setFlip(boolean on) {
+        flipOn = on;
+        if (on && playing) flipStart();
+        else flipStop();
     }
 
     /**
@@ -323,6 +560,7 @@ public class PlayerService extends Service {
             } catch (Throwable ignored) {
             }
         }
+        syncSession();
     }
 
     private void setVol(float v) {
@@ -352,12 +590,17 @@ public class PlayerService extends Service {
         return curTitle;
     }
 
-    // ---------------------------------------------------------------- 定时
+    // ------------------------------------------------------------ 定时
 
     /** minutes <= 0 表示关掉 */
     public void setSleep(int minutes) {
         h.removeCallbacks(sleepRun);
         h.removeCallbacks(fadeRun);
+        stopAfter = false;
+        try {
+            if (mp != null) mp.setLooping(looping);
+        } catch (Throwable ignored) {
+        }
         if (minutes <= 0) {
             sleepMin = 0;
             sleepAt = 0L;
@@ -371,21 +614,124 @@ public class PlayerService extends Service {
         push();
     }
 
+    /**
+     * 这段播完就停。比「十五分钟后」更贴合实际：
+     * 一条本来就二十来分钟，谁也不想在最后三分钟被掐掉。
+     */
+    public void setSleepStopTrack() {
+        h.removeCallbacks(sleepRun);
+        h.removeCallbacks(fadeRun);
+        sleepMin = 0;
+        sleepAt = 0L;
+        stopAfter = true;
+        try {
+            if (mp != null) mp.setLooping(false);
+        } catch (Throwable ignored) {
+        }
+        setVol(1f);
+        h.postDelayed(fadeRun, 400);
+        push();
+    }
+
+    public boolean isStopAfter() {
+        return stopAfter;
+    }
+
     public int sleepMinutes() {
         return sleepMin;
     }
 
-    /** 剩余秒数；没开定时返回 -1 */
+    /** 剩余秒数；没开定时返回 -1。「这段播完」按本条还剩多久算 */
     public int sleepLeft() {
+        if (stopAfter) {
+            int d = duration(), p = position();
+            if (d > 0) return Math.max(0, (d - p) / 1000);
+            return -1;
+        }
         if (sleepAt <= 0L) return -1;
         long d = (sleepAt - System.currentTimeMillis()) / 1000L;
         return (int) Math.max(0L, d);
     }
 
-    // ---------------------------------------------------------------- 通知
+    // ------------------------------------------------------------ 系统集成
+
+    private void mkSession() {
+        try {
+            session = new MediaSession(this, "yeche");
+            session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
+                    | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            Intent open = new Intent(this, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            session.setSessionActivity(PendingIntent.getActivity(this, 30, open,
+                    Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+            session.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onPlay() {
+                    resume();
+                }
+
+                @Override
+                public void onPause() {
+                    pause();
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    next();
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    prev();
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    seekTo((int) pos);
+                }
+
+                @Override
+                public void onStop() {
+                    pause();
+                }
+            });
+            session.setActive(true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 锁屏和系统媒体卡片读的是这里，不是通知本身 */
+    private void syncSession() {
+        if (session == null) return;
+        try {
+            long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                    | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO
+                    | PlaybackState.ACTION_STOP;
+            if (uris.size() > 1) {
+                acts |= PlaybackState.ACTION_SKIP_TO_NEXT
+                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+            }
+            int st = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(acts)
+                    .setState(st, position(), playing ? 1f : 0f)
+                    .build());
+            MediaMetadata.Builder m = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE,
+                            curTitle == null || curTitle.isEmpty() ? "夜车厢" : curTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "夜车厢");
+            int d = duration();
+            if (d > 0) m.putLong(MediaMetadata.METADATA_KEY_DURATION, d);
+            session.setMetadata(m.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ 通知
 
     private void push() {
         try {
+            syncSession();
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm == null) return;
             nm.notify(NID, notif(curTitle == null || curTitle.isEmpty()
@@ -421,6 +767,19 @@ public class PlayerService extends Service {
         h.removeCallbacks(posRun);
         savePos();
         release();
+        flipStop();
+        dropFocus();
+        try {
+            unregisterReceiver(noisy);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (session != null) {
+                session.setActive(false);
+                session.release();
+            }
+        } catch (Throwable ignored) {
+        }
         I = null;
         super.onDestroy();
     }
@@ -459,17 +818,31 @@ public class PlayerService extends Service {
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentIntent(pi)
                 .setOngoing(true)
-                .setOnlyAlertOnce(true);
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+
+        int n = 0;
         if (uris.size() > 1) {
             b.addAction(android.R.drawable.ic_media_previous, T.s("prev"),
                     selfPi("prev", 11));
+            n++;
         }
         b.addAction(playing ? android.R.drawable.ic_media_pause
                         : android.R.drawable.ic_media_play,
                 T.s(playing ? "pause" : "play"), selfPi("toggle", 12));
+        n++;
         if (uris.size() > 1) {
             b.addAction(android.R.drawable.ic_media_next, T.s("next"),
                     selfPi("next", 13));
+            n++;
+        }
+        try {
+            Notification.MediaStyle st = new Notification.MediaStyle();
+            if (session != null) st.setMediaSession(session.getSessionToken());
+            if (n >= 3) st.setShowActionsInCompactView(0, 1, 2);
+            b.setStyle(st);
+        } catch (Throwable ignored) {
         }
         return b.build();
     }

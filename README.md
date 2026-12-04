@@ -37,8 +37,29 @@ point it at.
 
     ![Train numbers tidied into two lines](docs/shot-rail.png)
 
-- **Timer, 15 to 90 minutes.** Over the last twenty seconds the volume comes down in a straight
-  line instead of cutting off, so the ending does not wake you.
+- **Timer, 15 to 90 minutes — or "stop after this track".** Over the last twenty seconds the volume
+  comes down in a straight line instead of cutting off, so the ending does not wake you. The second
+  option fits how these recordings are actually used: a track is already twenty-odd minutes, and
+  nobody wants it cut off with three minutes to go.
+- **Lock screen, Bluetooth headsets and car stereos all work.** There is a media card on the lock
+  screen with the title and position; play/pause and skip on a headset do what they say. Incoming
+  calls and navigation prompts take over and playback picks up where it left off — but if another
+  player takes audio focus for good, it stays out of the way until you press play.
+- **Unplug the headphones and it stops.** No sudden switch to the phone speaker.
+- **Face down to stop.** Put the phone face down on the pillow and it stops; no fumbling for a
+  button in the dark. It only listens while playing, and needs 1.5 s face down in a row, so rolling
+  over does not trigger it. Can be turned off in the menu.
+- **Bedside clock.** Almost-black full screen, just the time and how long is left, system bars
+  hidden, tap anywhere to leave. No fumbling to unlock the phone just to see the time — unlocking
+  it once is enough to wake you up.
+
+    ![Bedside clock](docs/shot-dock.png)
+
+- **Marks.** Twenty minutes is a lot; some passages are worth keeping. Tap ☆ at the top right of
+  the player to drop a mark, tap again to remove it, long-press to list every mark on that track —
+  tap one to jump back, long-press to delete.
+
+    ![Marks and timer on the player bar](docs/shot-player.png)
 - **Resume.** Each recording remembers where you stopped. Close the app, reboot, or let the system
   clear it from memory — tap the same recording and it carries on.
 - **Draggable progress bar.** Jump anywhere in a track.
@@ -49,15 +70,18 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.3.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.5.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,780,279 B (89.4 MiB), versionCode 10300, minSdk 23 |
+| APK | 93,792,567 B (89.4 MiB), versionCode 10500, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
 | Fade-out | mean level over the last 20 s: −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent |
 | Resume | played to 2:20, process killed with `force-stop`, reopened at 3:24 and kept playing |
+| Media session | `dumpsys media_session` reports the media button session as `cn.lanlan.yeche/yeche`; the shade shows the system media card with prev / pause / next |
+| Stop after track | jumped to 1:58:30, set the option, went to PAUSED at 1:59:59 instead of looping |
+| Marks | dropped at 5:23, star turned solid; still matched at 5:28 (±8 s window) |
 
 The fade was measured by recording the device's own audio output with `scrcpy
 --audio-source=output` and running `volumedetect` over it in five-second slices, not by ear.
@@ -72,7 +96,7 @@ few seconds on an older phone; it runs in the background and shows a line of tex
 
 ## Build from source
 
-The project avoids Gradle on purpose — it is six Java files and a handful of resources, and a
+The project avoids Gradle on purpose — it is seven Java files and a handful of resources, and a
 hand-rolled `javac → d8 → aapt2 → apksigner` chain builds it in a few seconds.
 
 Requirements:
@@ -83,7 +107,7 @@ Requirements:
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk-17
-python tools/build_apk.py 1.3.0 10300
+python tools/build_apk.py 1.5.0 10500
 ```
 
 Signing is read from `NIGHT_KS`, `NIGHT_KS_PASS` and `NIGHT_KS_ALIAS`; without them the script

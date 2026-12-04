@@ -19,7 +19,10 @@ public class T {
             "check_update", "checking", "update_new", "update_same",
             "update_fail", "download_install", "later", "open_browser",
             "update_from", "downloading", "need_install_perm", "go_settings",
-            "note_rail",
+            "note_rail", "timer_track", "mark_add", "mark_del", "marks",
+            "mark_none", "stale_tree", "reselect", "truncated",
+            "battery", "battery_on", "battery_off", "flip", "dock",
+            "dock_hint", "on", "off",
     };
 
     private static final String[] ZH = {
@@ -47,6 +50,22 @@ public class T {
             "系统要先允许「安装未知应用」。去设置里打开，回来再点一次就行。",
             "去设置",
             "认得出车次和起讫的，标题会自动整理；认不出的照原样。",
+            "这段播完",
+            "已记下 %1$s",
+            "已删掉这个标记",
+            "标记",
+            "这条还没有标记。播放到想记住的地方，点播放条右上角的 ☆。",
+            "有个文件夹的授权失效了，下面的列表可能不全。重新选一次就好。",
+            "重新选择",
+            "条目太多，只列出了前 500 条。",
+            "后台播放",
+            "已经在白名单里，系统不会在后台清掉它。",
+            "有些机型会在后台把播放清掉。允许它后台运行，通宵放才不断。",
+            "翻面暂停",
+            "床头钟",
+            "轻触任意处退出",
+            "开",
+            "关",
     };
 
     private static final String[] EN = {
@@ -80,6 +99,22 @@ public class T {
                     + "allow it, then come back and tap Download and install again.",
             "Open settings",
             "Where a train number and two stations are recognised, the title is tidied up.",
+            "This track",
+            "Saved %1$s",
+            "Mark removed",
+            "Marks",
+            "No marks on this track yet. Tap ☆ at the top right of the player when you reach a spot worth keeping.",
+            "Access to one folder has expired, so the list below may be incomplete. Pick it again.",
+            "Pick again",
+            "Too many items - showing the first 500.",
+            "Background play",
+            "Already exempt - the system won't clear it in the background.",
+            "Some phones clear playback in the background. Let it keep running, or it goes quiet halfway through the night.",
+            "Stop face down",
+            "Bedside clock",
+            "Tap anywhere to exit",
+            "On",
+            "Off",
     };
 
     public static String s(String k) {

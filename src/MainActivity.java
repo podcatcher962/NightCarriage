@@ -24,11 +24,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -43,6 +45,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -66,10 +69,16 @@ public class MainActivity extends Activity {
     private TextView headSub;
     private TextView tabS, tabM;
     private TextView barTitle, barTime, timerBtn, prevBtn, playBtn, nextBtn;
+    private TextView markBtn;
     private SeekBar prog;
     private int wantSleep = -1;        // 冷启动带 --ei sleep 时，服务还没起，得随意图带过去
     private boolean dragging = false;   // 手指按在进度条上时，别让每秒的 tick 把它拽回去
     private LinearLayout bar;
+
+    /** 授权失效的文件夹：不报错、不静默，列表上方给一条能点的提示 */
+    private final List<String> staleTrees = new ArrayList<String>();
+    /** 超过五百条被截断了，得说一声，不然用户以为录音丢了 */
+    private boolean hitCap = false;
 
     private final List<Track> samples = new ArrayList<Track>();
     private final List<Track> mine = new ArrayList<Track>();
@@ -158,6 +167,10 @@ public class MainActivity extends Activity {
         final int sleep = in == null ? -1 : in.getIntExtra("sleep", -1);
         final String open = in == null ? null : in.getStringExtra("open");
         final String imp = in == null ? null : in.getStringExtra("imp");
+        // 自测用：--ei seek 1188000 --ei stoptrack 1，省得为了验结尾等二十分钟
+        final int seek = in == null ? -1 : in.getIntExtra("seek", -1);
+        final boolean st = in != null && in.getIntExtra("stoptrack", 0) == 1;
+        final int mk = in == null ? -1 : in.getIntExtra("mark", -1);
         wantSleep = sleep;
         ui.postDelayed(new Runnable() {
             @Override
@@ -169,18 +182,43 @@ public class MainActivity extends Activity {
                     render();
                 }
                 if (play >= 0 && play < samples.size()) startTrack(samples.get(play));
+                if (seek >= 0 || st) {
+                    Intent si = new Intent(MainActivity.this, PlayerService.class);
+                    si.putExtra("cmd", st ? "stoptrack" : "");
+                    if (seek >= 0) si.putExtra("seek", seek);
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(si);
+                    else startService(si);
+                }
                 if (imp != null) scanPath(imp);   // 支持 / 截图用：-e imp /sdcard/Download/xxx
                 if (sleep > 0) {
                     if (PlayerService.I != null) PlayerService.I.setSleep(sleep);
                     refreshBar();
                 }
-                if (open != null) {
-                    if ("menu".equals(open)) showMenu();
-                    else if ("update".equals(open)) checkUpdate();   // 支持 / 截图用
-                    else showDoc(open);
+                if (open != null || mk >= 0) {
+                    // 播放是异步拉起服务的；标记要读服务里的当前曲目，
+                    // 排在同一批里就会扑空，所以晚一点
+                    final String op = open;
+                    ui.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (mk >= 0) toggleMark();
+                            if (op != null) openPanel(op);
+                        }
+                    }, play >= 0 ? 900 : 300);
                 }
             }
         }, 600);
+    }
+
+    /** 支持 / 截图用的入口：am start -e open menu|timer|dock|marks|battery|update|help */
+    private void openPanel(String open) {
+        if ("menu".equals(open)) showMenu();
+        else if ("timer".equals(open)) showTimer();
+        else if ("dock".equals(open)) showDock();
+        else if ("marks".equals(open)) showMarks();
+        else if ("battery".equals(open)) batterySetup();
+        else if ("update".equals(open)) checkUpdate();
+        else showDoc(open);
     }
 
     // ---------------------------------------------------------------- 界面
@@ -338,6 +376,29 @@ public class MainActivity extends Activity {
         barTime.setPadding(0, dp(2), 0, 0);
         info.addView(barTime);
 
+        // 收藏：一条二十来分钟，总有那么几分钟想留着。点一下记当前位置，
+        // 长按列出这条上所有的标记。☆ / ★ 的区别就是「这里有没有」。
+        markBtn = flat("☆", Theme.ACC, 19);
+        markBtn.setMinWidth(dp(36));
+        markBtn.setMinimumWidth(dp(36));
+        markBtn.setMinHeight(0);
+        markBtn.setMinimumHeight(0);
+        markBtn.setPadding(dp(6), 0, dp(2), 0);
+        markBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleMark();
+            }
+        });
+        markBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showMarks();
+                return true;
+            }
+        });
+        top.addView(markBtn);
+
         LinearLayout ctl = new LinearLayout(this);
         ctl.setOrientation(LinearLayout.HORIZONTAL);
         ctl.setGravity(Gravity.CENTER_VERTICAL);
@@ -420,6 +481,7 @@ public class MainActivity extends Activity {
         pp.bottomMargin = dp(2);
         bar.addView(prog, pp);
 
+        rootView = root;
         setContentView(root);
     }
 
@@ -507,6 +569,20 @@ public class MainActivity extends Activity {
 
     private void renderMine() {
         if (mine.isEmpty()) {
+            // 空列表有两种：一种是真的还没导入，另一种是选过的文件夹授权没了。
+            // 不说清楚的话，第二种看起来就像「我的录音全丢了」。
+            if (!staleTrees.isEmpty()) {
+                note(T.s("stale_tree"));
+                Button rb = flat(T.s("reselect"), Theme.ACC, 13);
+                rb.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickTree();
+                    }
+                });
+                listBox.addView(rb);
+                return;
+            }
             note(T.s("empty_m"));
             Button b = flat(T.s("imp"), Theme.ACC, 13);
             b.setOnClickListener(new View.OnClickListener() {
@@ -519,6 +595,18 @@ public class MainActivity extends Activity {
             return;
         }
         head(T.s("head_m"));
+        if (!staleTrees.isEmpty()) {
+            note(T.s("stale_tree"));
+            Button rb = flat(T.s("reselect"), Theme.ACC, 12);
+            rb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pickTree();
+                }
+            });
+            listBox.addView(rb);
+        }
+        if (hitCap) note(T.s("truncated"));
         boolean anyRail = false;
         for (Track t : mine) {
             if (t.desc != null && t.desc.length() > 0) {
@@ -601,7 +689,10 @@ public class MainActivity extends Activity {
         }
 
         TextView meta = new TextView(this);
-        meta.setText(tr.sec > 0 ? human(tr.sec) : "…");
+        String mt = tr.sec > 0 ? human(tr.sec) : "…";
+        int nm = marksOf(tr.uri == null ? null : tr.uri.toString()).size();
+        if (nm > 0) mt = mt + "  ·  ★ " + nm;
+        meta.setText(mt);
         meta.setTextColor(Theme.DIM);
         meta.setTextSize(11);
         meta.setPadding(0, dp(5), 0, 0);
@@ -639,6 +730,26 @@ public class MainActivity extends Activity {
                     }
                 }));
         card.addView(divider());
+        card.addView(mrow(T.s("flip") + "：" + T.s(flipOn() ? "on" : "off"),
+                true, new Runnable() {
+                    public void run() {
+                        close();
+                        toggleFlip();
+                    }
+                }));
+        card.addView(mrow(T.s("dock"), true, new Runnable() {
+            public void run() {
+                close();
+                showDock();
+            }
+        }));
+        card.addView(mrow(T.s("battery"), false, new Runnable() {
+            public void run() {
+                close();
+                batterySetup();
+            }
+        }));
+        card.addView(divider());
         card.addView(mrow(T.s("doc_help"), false, new Runnable() {
             public void run() {
                 close();
@@ -669,7 +780,29 @@ public class MainActivity extends Activity {
                 showDoc("credits");
             }
         }));
-        sheet(card, false);
+        // 1.5 起菜单有十三项，小屏上会顶到边，装在滚动容器里
+        sheetScroll(card);
+    }
+
+    /** 和 sheet() 一样，但内容可滚，高度按屏高七成封顶 */
+    private void sheetScroll(LinearLayout card) {
+        dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(16), dp(22), dp(16), dp(22));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(card);
+        int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
+        wrap.addView(sv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, h));
+        dlg.setContentView(wrap);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
     }
 
     // ---------------------------------------------------------------- 弹窗
@@ -735,6 +868,22 @@ public class MainActivity extends Activity {
         v.setText(text);
         v.setTextSize(15);
         v.setTextColor(accent ? Theme.ACC : Theme.TXT);
+        v.setPadding(dp(18), dp(11), dp(18), dp(11));
+        v.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View x) {
+                act.run();
+            }
+        });
+        return v;
+    }
+
+    /** 能长按的一行：标记弹窗里用它，点跳转、长按删掉 */
+    private View mrowL(String text, boolean accent, final Runnable act, final Runnable hold) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(15);
+        v.setTextColor(accent ? Theme.ACC : Theme.TXT);
         v.setPadding(dp(18), dp(13), dp(18), dp(13));
         v.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -742,6 +891,15 @@ public class MainActivity extends Activity {
                 act.run();
             }
         });
+        if (hold != null) {
+            v.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View x) {
+                    hold.run();
+                    return true;
+                }
+            });
+        }
         return v;
     }
 
@@ -760,13 +918,25 @@ public class MainActivity extends Activity {
 
     private void showTimer() {
         final int[] opts = {0, 15, 30, 45, 60, 90};
-        int cur = PlayerService.I == null ? 0 : PlayerService.I.sleepMinutes();
+        PlayerService s = PlayerService.I;
+        int cur = s == null ? 0 : s.sleepMinutes();
+        boolean stopTrack = s != null && s.isStopAfter();
+
         LinearLayout card = panel();
         card.addView(sheetTitle(T.s("timer")));
+        // 放在最前面：一条本来就是二十来分钟，「听完这段」比「十五分钟后」更常用
+        card.addView(mrow(T.s("timer_track"), stopTrack, new Runnable() {
+            public void run() {
+                close();
+                if (PlayerService.I != null) PlayerService.I.setSleepStopTrack();
+                refreshBar();
+            }
+        }));
+        card.addView(divider());
         for (int i = 0; i < opts.length; i++) {
             String label = opts[i] == 0 ? T.s("timer_off") : T.min(opts[i]);
             final int pick = opts[i];
-            card.addView(mrow(label, opts[i] == cur, new Runnable() {
+            card.addView(mrow(label, !stopTrack && opts[i] == cur, new Runnable() {
                 public void run() {
                     close();
                     if (PlayerService.I != null) PlayerService.I.setSleep(pick);
@@ -776,6 +946,172 @@ public class MainActivity extends Activity {
         }
         sheet(card, false);
     }
+
+    // ---------------------------------------------------------------- 睡前那几件
+
+    private boolean flipOn() {
+        return getSharedPreferences("yeche", MODE_PRIVATE).getBoolean("flip", true);
+    }
+
+    private void toggleFlip() {
+        boolean on = !flipOn();
+        getSharedPreferences("yeche", MODE_PRIVATE).edit().putBoolean("flip", on).apply();
+        if (PlayerService.I != null) PlayerService.I.setFlip(on);
+        toast(T.s("flip") + "：" + T.s(on ? "on" : "off"));
+    }
+
+    /**
+     * 国产 ROM 在后台清进程比原生狠得多。「放着放着没声了」十有八九是这里，
+     * 而不是代码。系统允许我们自己弹一次授权框，比让用户去设置里翻三层强。
+     */
+    private void batterySetup() {
+        boolean ok = false;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            ok = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Throwable ignored) {
+        }
+        if (ok) {
+            toast(T.s("battery_on"));
+            return;
+        }
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("battery")));
+        TextView tv = text(T.s("battery_off"), 13, Theme.SUB);
+        tv.setLineSpacing(dp(4), 1f);
+        tv.setPadding(dp(18), dp(4), dp(18), dp(16));
+        card.addView(tv);
+        card.addView(divider());
+        card.addView(mrow(T.s("go_settings"), true, new Runnable() {
+            public void run() {
+                close();
+                requestBatteryExempt();
+            }
+        }));
+        card.addView(mrow(T.s("cancel"), false, new Runnable() {
+            public void run() {
+                close();
+            }
+        }));
+        sheet(card, false);
+    }
+
+    private void requestBatteryExempt() {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            // 机型不给直接弹框时，退到「电池优化」列表页
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private final Handler dockH = new Handler();
+    private TextView dockClock, dockLeft;
+    private View rootView;
+    private boolean inDock = false;
+
+    /**
+     * 床头钟：整屏近黑，只有时间和还剩多久，亮度压到 4%。
+     *
+     * 不用 Dialog：它盖不住导航栏（夜里那三条发光的键最刺眼），
+     * 窗口边缘还会留一条说不清的竖线。直接换 Activity 的内容视图，
+     * 退出时换回来，导航栏也能一起藏掉。
+     */
+    private void showDock() {
+        if (inDock || rootView == null) return;
+        inDock = true;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(0xFF000000);
+        box.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        dockClock = new TextView(this);
+        dockClock.setTextColor(0xFF3A414C);
+        dockClock.setTextSize(64);
+        dockClock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        dockClock.setGravity(Gravity.CENTER);
+        box.addView(dockClock);
+
+        dockLeft = new TextView(this);
+        dockLeft.setTextColor(0xFF252B33);
+        dockLeft.setTextSize(14);
+        dockLeft.setGravity(Gravity.CENTER);
+        dockLeft.setPadding(0, dp(8), 0, 0);
+        box.addView(dockLeft);
+
+        TextView hint = new TextView(this);
+        hint.setText(T.s("dock_hint"));
+        hint.setTextColor(0xFF1D222A);
+        hint.setTextSize(11);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(40), 0, 0);
+        box.addView(hint);
+
+        box.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopDock();
+            }
+        });
+
+        setContentView(box);
+
+        try {
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            w.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        } catch (Throwable ignored) {
+        }
+
+        dockTick.run();
+    }
+
+    private void stopDock() {
+        if (!inDock) return;
+        inDock = false;
+        dockH.removeCallbacks(dockTick);
+        try {
+            setContentView(rootView);
+            Window w = getWindow();
+            w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            paintSystemBars();
+        } catch (Throwable ignored) {
+        }
+        refreshBar();
+    }
+
+    private final Runnable dockTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!inDock) return;
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            int hh = c.get(java.util.Calendar.HOUR_OF_DAY);
+            int mm = c.get(java.util.Calendar.MINUTE);
+            if (dockClock != null) {
+                dockClock.setText((hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm);
+            }
+            PlayerService s = PlayerService.I;
+            int left = s == null ? -1 : s.sleepLeft();
+            if (dockLeft != null) {
+                if (left > 0) dockLeft.setText(T.s("sleep_left") + mmss(left * 1000L));
+                else if (s != null && s.isPlayingNow()) dockLeft.setText(T.s("loop"));
+                else dockLeft.setText("");
+            }
+            dockH.postDelayed(this, 2000);
+        }
+    };
 
     // ---------------------------------------------------------------- 检查更新
 
@@ -1219,6 +1555,8 @@ public class MainActivity extends Activity {
     private void rescanTrees() {
         if (trees.isEmpty()) {
             mine.clear();
+            staleTrees.clear();
+            hitCap = false;
             render();
             return;
         }
@@ -1228,19 +1566,30 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final List<Track> out = new ArrayList<Track>();
+                final List<String> bad = new ArrayList<String>();
+                hitCap = false;
                 for (String s : list) {
                     try {
                         Uri tree = Uri.parse(s);
-                        walk(tree, DocumentsContract.getTreeDocumentId(tree), out, 0);
+                        // 读不动就记下来：多半是系统把授权收回了。不说的话，
+                        // 用户只会看到「我的录音突然空了」，以为文件被删了。
+                        if (!walk(tree, DocumentsContract.getTreeDocumentId(tree), out, 0)) {
+                            bad.add(s);
+                        }
                     } catch (Throwable ignored) {
+                        bad.add(s);
                     }
                 }
                 for (Track t : out) t.sec = readDuration(t.uri);
+                final boolean cap = hitCap;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         mine.clear();
                         mine.addAll(out);
+                        staleTrees.clear();
+                        staleTrees.addAll(bad);
+                        hitCap = cap;
                         scanning = false;
                         render();
                     }
@@ -1261,13 +1610,16 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final List<Track> out = new ArrayList<Track>();
+                hitCap = false;
                 walkFile(new File(dir), out, 0);
+                final boolean cap = hitCap;
                 for (Track t : out) t.sec = readDuration(t.uri);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         mine.clear();
                         mine.addAll(out);
+                        hitCap = cap;
                         tab = 1;
                         paintTabs();
                         render();
@@ -1277,10 +1629,14 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void walkFile(File d, List<Track> out, int depth) {
-        if (d == null || depth > 6 || out.size() >= 500) return;
+    private boolean walkFile(File d, List<Track> out, int depth) {
+        if (d == null || depth > 6) return true;
+        if (out.size() >= 500) {
+            hitCap = true;
+            return true;
+        }
         File[] fs = d.listFiles();
-        if (fs == null) return;
+        if (fs == null) return false;
         Arrays.sort(fs);
         for (File f : fs) {
             if (f.isDirectory()) {
@@ -1299,11 +1655,24 @@ public class MainActivity extends Activity {
                 t.desc = rr.sub;
             }
             out.add(t);
-            if (out.size() >= 500) break;
+            if (out.size() >= 500) {
+                hitCap = true;
+                break;
+            }
         }
+        return true;
     }
 
-    private void walk(Uri tree, String docId, List<Track> out, int depth) {        if (depth > 6 || out.size() >= 500) return;
+    /**
+     * 返回 false 只代表「这个目录读不动」，不代表这里没有音频。
+     * 两者要分开：权限失效可以说清楚，空文件夹不该报警。
+     */
+    private boolean walk(Uri tree, String docId, List<Track> out, int depth) {
+        if (depth > 6) return true;
+        if (out.size() >= 500) {
+            hitCap = true;
+            return true;
+        }
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         Cursor c = null;
         try {
@@ -1313,7 +1682,7 @@ public class MainActivity extends Activity {
                     DocumentsContract.Document.COLUMN_MIME_TYPE,
                     DocumentsContract.Document.COLUMN_SIZE,
             }, null, null, null);
-            if (c == null) return;
+            if (c == null) return false;
             while (c.moveToNext()) {
                 String cid = c.getString(0);
                 String name = c.getString(1);
@@ -1336,12 +1705,17 @@ public class MainActivity extends Activity {
                     t.desc = rr.sub;
                 }
                 out.add(t);
-                if (out.size() >= 500) break;
+                if (out.size() >= 500) {
+                    hitCap = true;
+                    break;
+                }
             }
         } catch (Throwable ignored) {
+            return false;
         } finally {
             if (c != null) c.close();
         }
+        return true;
     }
 
     private boolean isAudio(String name, String mime) {
@@ -1373,10 +1747,126 @@ public class MainActivity extends Activity {
         return n.replace('_', ' ').trim();
     }
 
+    // ---------------------------------------------------------------- 标记
+
+    /**
+     * 标记只存秒数，键是 uri 的 hashCode，跟断点续听同一套。
+     * 不写文件名、不写路径，列表里只认位置。
+     */
+    private List<Integer> marksOf(String uri) {
+        List<Integer> r = new ArrayList<Integer>();
+        if (uri == null) return r;
+        String s = getSharedPreferences("yeche", MODE_PRIVATE)
+                .getString("mk_" + uri.hashCode(), "");
+        for (String p : s.split(",")) {
+            p = p.trim();
+            if (p.length() == 0) continue;
+            try {
+                r.add(Integer.parseInt(p));
+            } catch (Throwable ignored) {
+            }
+        }
+        Collections.sort(r);
+        return r;
+    }
+
+    private void saveMarks(String uri, List<Integer> mk) {
+        if (uri == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < mk.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(mk.get(i));
+        }
+        getSharedPreferences("yeche", MODE_PRIVATE).edit()
+                .putString("mk_" + uri.hashCode(), sb.toString()).apply();
+    }
+
+    /** 当前位置八秒内算同一个标记，避免手抖记出一串 */
+    private int markHit(List<Integer> mk, int sec) {
+        for (int i = 0; i < mk.size(); i++) {
+            if (Math.abs(mk.get(i) - sec) <= 8) return i;
+        }
+        return -1;
+    }
+
+    private void toggleMark() {
+        PlayerService s = PlayerService.I;
+        if (s == null) return;
+        String u = s.currentUri();
+        if (u == null) return;
+        int sec = s.position() / 1000;
+        List<Integer> mk = marksOf(u);
+        int hit = markHit(mk, sec);
+        if (hit >= 0) {
+            mk.remove(hit);
+            toast(T.s("mark_del"));
+        } else {
+            mk.add(sec);
+            Collections.sort(mk);
+            toast(T.f("mark_add", mmss(sec * 1000L)));
+        }
+        saveMarks(u, mk);
+        refreshBar();
+        if (tab == 1) render();
+    }
+
+    private void showMarks() {
+        PlayerService s = PlayerService.I;
+        if (s == null) return;
+        final String u = s.currentUri();
+        final List<Integer> mk = marksOf(u);
+
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("marks")));
+        if (mk.isEmpty()) {
+            TextView tv = text(T.s("mark_none"), 13, Theme.SUB);
+            tv.setLineSpacing(dp(4), 1f);
+            tv.setPadding(dp(18), dp(4), dp(18), dp(16));
+            card.addView(tv);
+        } else {
+            for (final int t : mk) {
+                card.addView(mrowL(mmss(t * 1000L), true,
+                        new Runnable() {
+                            public void run() {
+                                close();
+                                if (PlayerService.I != null) {
+                                    PlayerService.I.seekTo(t * 1000);
+                                    if (!PlayerService.I.isPlayingNow()) {
+                                        PlayerService.I.resume();
+                                    }
+                                }
+                                refreshBar();
+                            }
+                        },
+                        new Runnable() {
+                            public void run() {
+                                // 长按删掉这个标记，然后重新弹一次，看得见结果
+                                List<Integer> now = marksOf(u);
+                                int at = markHit(now, t);
+                                if (at >= 0) now.remove(at);
+                                saveMarks(u, now);
+                                close();
+                                toast(T.s("mark_del"));
+                                showMarks();
+                                if (tab == 1) render();
+                            }
+                        }));
+            }
+        }
+        card.addView(divider());
+        card.addView(mrow(T.s("cancel"), false, new Runnable() {
+            public void run() {
+                close();
+            }
+        }));
+        sheet(card, false);
+    }
+
     // ---------------------------------------------------------------- 播放
 
     /** 把当前页的整个清单交给服务：上一段/下一段就在这清单里走 */
     private void startTrack(Track tr) {
+        askNotify();
         List<Track> src = (tab == 0) ? samples : mine;
         if (src.isEmpty()) src = samples;
         ArrayList<String> us = new ArrayList<String>();
@@ -1411,6 +1901,17 @@ public class MainActivity extends Activity {
                 render();
             }
         }, 600);
+    }
+
+    /** 安卓 13 起，通知要用户点头才显示；陪播放条走的那条不能被静默吞掉 */
+    private void askNotify() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 31);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void cmd(String c) {
@@ -1448,6 +1949,12 @@ public class MainActivity extends Activity {
         // mmss 收的是毫秒，sleepLeft 给的是秒，别直接塞进去（会显示成 0:00）
         timerBtn.setText(left > 0 ? T.s("timer") + " " + mmss(left * 1000L) : T.s("timer"));
         timerBtn.setTextColor(left > 0 ? Theme.ACC : Theme.SUB);
+        // 星标只反映「当前位置八秒内有没有标记」，不是整条有没有
+        if (markBtn != null) {
+            boolean here = markHit(marksOf(s.currentUri()), pos / 1000) >= 0;
+            markBtn.setText(here ? "★" : "☆");
+            markBtn.setTextColor(here ? Theme.ACC : Theme.SUB);
+        }
         if (!dragging) {
             try {
                 prog.setProgress(dur > 0 ? (int) (1000L * pos / dur) : 0);
@@ -1459,11 +1966,29 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         ui.removeCallbacks(tickRun);
+        stopDock();
         try {
             unregisterReceiver(dlDone);
         } catch (Throwable ignored) {
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 钟开着的时候，返回是「出钟」，不是「退出软件」
+        if (inDock) {
+            stopDock();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() {
+        // 退到后台就别留着全屏的钟，否则切回来还要多点一下
+        stopDock();
+        super.onPause();
     }
 
     // ---------------------------------------------------------------- 工具
