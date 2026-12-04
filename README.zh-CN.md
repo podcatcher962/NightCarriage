@@ -77,12 +77,19 @@ debug keystore。debug 签名能装机测试，但覆盖不了正式签名装过
 正式版的签名密钥不在这份仓库里，以后也不会放进来。
 
 **样本就在仓库里。** `samples/<编号>-<名字>/` 下是那 16 段 ogg，共 89 MB。它比代码大得多，
-所以整仓 clone 会比纯代码仓库慢；只要当前快照就用 `git clone --depth 1`，省掉历史。编译脚本
-会自动把 `samples/` 装成 `assets/samples/`，从源码编出来的包和正式版一样带满 16 段。
+整仓 clone 会慢；网速不行就只取代码，音频先不下：
 
-不想下这 89 MB 也可以：删掉 `samples/` 下的音频目录照样能编译，只是「样本库」那页是空的，
-导入一个你自己的文件夹就行。想按原样重做这 16 段，`samples/CREDITS.md` 里每条素材都给了
-原始页面链接。
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/podcatcher962/NightCarriage
+cd NightCarriage
+git sparse-checkout set src tools docs
+```
+
+这样只有几 MB，编出来的包「样本库」那页是空的，导入一个自己的文件夹就行。以后想要那 16 段，
+`git sparse-checkout disable` 会把音频补下来。
+
+完整 clone 的话不用管这些：编译脚本会自动把 `samples/` 装成 `assets/samples/`，编出来的包
+和正式版一样带满 16 段。想按原样重做这些录音，`samples/CREDITS.md` 里每条素材都给了原始页面链接。
 
 ## 它不做什么
 

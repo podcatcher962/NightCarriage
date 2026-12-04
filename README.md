@@ -86,14 +86,21 @@ and never will be.
 The app targets API 34 and asks for `INTERNET` for exactly one reason — see below.
 
 **The 89 MB of bundled audio is in this repository.** It sits in `samples/<id>-<name>/`, one ogg
-per sample. That is far more than the code, so a full clone is slower than a code-only repo —
-`git clone --depth 1` fetches just the current snapshot and skips the history. The build script
-packs `samples/` into `assets/samples/`, so a build from source ships all 16 samples, the same set
-as the release APK.
+per sample. That is much more than the code, so a full clone is slow; on a poor connection take
+the code first and leave the audio behind:
 
-Prefer not to download the audio? Delete the sample folders under `samples/` and the build still
-works — it just opens with an empty Samples tab, so import a folder of your own recordings instead.
-To rebuild the shipped set from scratch, `samples/CREDITS.md` lists every source one by one.
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/podcatcher962/NightCarriage
+cd NightCarriage
+git sparse-checkout set src tools docs
+```
+
+That is a few megabytes. The build still works — it just opens with an empty Samples tab, so
+import a folder of your own recordings. `git sparse-checkout disable` fetches the audio later.
+
+On a full clone you do not need any of this: the build script packs `samples/` into
+`assets/samples/`, so the APK it produces carries all 16 samples, the same set as the release.
+To rebuild those recordings from scratch, `samples/CREDITS.md` lists every source one by one.
 
 ## What it does not do
 
