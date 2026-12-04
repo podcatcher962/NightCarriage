@@ -29,8 +29,8 @@ point it at.
   bus, station hall, mall, nocturne, strings, music box, piano with rain.
 - **Import your own.** Pick a folder (or several) with long recordings in it — trains, metro rides,
   audiobooks, anything. They go on their own tab, kept apart from the samples.
-- **Train numbers in the file name are tidied up.** `G1234雾川-银屿2026年1月霜银高铁.mp3`
-  shows up as two lines: `G1234 · 雾川—银屿` and `2026年1月 · 霜银高铁`.
+- **Train numbers in the file name are tidied up.** `G0001雾川-银屿2026年1月霜银高铁.mp3`
+  shows up as two lines: `G0001 · 雾川—银屿` and `2026年1月 · 霜银高铁`.
   It picks out the train number, the two stations, the month and a plus-separated route list.
   **Anything it does not recognise is left exactly as it was** — no guessing. Display only:
   files are never renamed or written to.
