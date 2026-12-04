@@ -101,9 +101,22 @@ def stage_sources():
         if f.endswith(".java") or f == "AndroidManifest.xml":
             shutil.copy2(os.path.join(SRC, f), os.path.join(src, f))
     shutil.copytree(os.path.join(SRC, "res"), os.path.join(src, "res"))
+
+    # Assets live in two possible places. During development they sit under
+    # src/assets (that is what the release build packs). A fresh clone has no
+    # src/assets — the audio is tracked as samples/<id>/<id>.ogg instead, so
+    # point the packer at that. Same layout either way: assets/samples/...
     ad = os.path.join(SRC, "assets")
     if os.path.isdir(ad):
         shutil.copytree(ad, os.path.join(src, "assets"))
+    else:
+        sm = os.path.join(ROOT, "samples")
+        if os.path.isdir(sm):
+            shutil.copytree(sm, os.path.join(src, "assets", "samples"))
+            print("assets: 取自 samples/（%d 个音频）" % len(
+                [f for f in os.listdir(sm) if os.path.isdir(os.path.join(sm, f))]))
+        else:
+            print("assets: 没有找到样本，打出来的包「样本库」会是空的")
     return src
 
 

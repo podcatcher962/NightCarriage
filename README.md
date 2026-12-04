@@ -85,10 +85,15 @@ and never will be.
 
 The app targets API 34 and asks for `INTERNET` for exactly one reason — see below.
 
-**The 94 MB of bundled audio is not in this repository.** `src/assets/samples/` is left out on
-purpose: it would make every clone four times larger than the code. A build from this source runs
-fine — it just opens with an empty Samples tab, so import a folder of your own recordings instead.
-If you want to rebuild the shipped set, `samples/CREDITS.md` lists every source one by one.
+**The 89 MB of bundled audio is in this repository.** It sits in `samples/<id>-<name>/`, one ogg
+per sample. That is far more than the code, so a full clone is slower than a code-only repo —
+`git clone --depth 1` fetches just the current snapshot and skips the history. The build script
+packs `samples/` into `assets/samples/`, so a build from source ships all 16 samples, the same set
+as the release APK.
+
+Prefer not to download the audio? Delete the sample folders under `samples/` and the build still
+works — it just opens with an empty Samples tab, so import a folder of your own recordings instead.
+To rebuild the shipped set from scratch, `samples/CREDITS.md` lists every source one by one.
 
 ## What it does not do
 
