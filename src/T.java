@@ -35,6 +35,11 @@ public class T {
             "already_in_list", "empty_list", "del_list", "del_list_q",
             "list_fav", "list_unfav", "list_added", "pl_cnt",
             "add_tracks", "pick_src", "added_one",
+            "exp_track", "exp_src", "exp_doing", "exp_done", "exp_none",
+            "exp_fail", "exp_tip", "exp_head", "exp_mark",
+            "net_head", "net_add", "net_url", "net_url_hint", "net_user", "net_user_hint",
+            "net_pass", "net_pass_hint", "net_connecting", "net_bad_auth", "net_unreach",
+            "net_not_dav", "net_empty", "net_refresh", "net_need_url", "net_hint",
     };
 
     private static final String[] ZH = {
@@ -97,6 +102,23 @@ public class T {
             "删除列表", "删掉这个列表？里面的曲目和文件都不动，只是不再显示这一组。",
             "收藏这个列表", "取消收藏这个列表", "已建好「%1$s」", "%1$d 首",
             "＋ 添加曲目", "从哪儿挑", "已加入",
+            "导出这段", "全部导出",
+            "正在导出 %1$d/%2$d",
+            "已导出 %1$d 个",
+            "这里没有能导出的文件",
+            "导出失败：%1$s",
+            "已导出 %1$d 个到\n%2$s\n\n"
+                    + "用数据线或网盘把这个文件夹带到电脑，在言札里选中里面的音频，"
+                    + "就会整批排队转写。\n\n"
+                    + "同时写了一份「清单.txt」，记着每条的名字、时长和标记点。",
+            "导出到电脑",
+            "标记 %1$s",
+            "网络位置", "网络位置", "WebDAV 地址", "http://192.168.1.2:8080/",
+            "账号（没有就留空）", "账号", "密码（没有就留空）", "密码",
+            "正在连接…", "账号或密码不对", "连不上：%1$s",
+            "这个地址不是 WebDAV", "这个目录里没有音频文件", "刷新",
+            "地址不能为空",
+            "音频留在服务器上，不占手机空间；拖进度条也能跳。",
     };
 
     private static final String[] EN = {
@@ -170,6 +192,26 @@ public class T {
             "Favourite this playlist", "Unfavourite this playlist",
             "Created \"%1$s\"", "%1$d tracks",
             "+ Add tracks", "Pick from", "Added",
+            "Export this track", "Export all",
+            "Exporting %1$d/%2$d",
+            "Exported %1$d",
+            "Nothing here to export",
+            "Export failed: %1$s",
+            "Exported %1$d to\n%2$s\n\n"
+                    + "Take that folder to your computer - by cable or a cloud drive - "
+                    + "then in YanZha select the audio files in it. The whole batch queues up "
+                    + "for transcription.\n\n"
+                    + "A 清单.txt is written alongside it, listing each name, length and "
+                    + "the marks you left.",
+            "Export to PC",
+            "Mark %1$s",
+            "Network", "Network", "WebDAV address", "http://192.168.1.2:8080/",
+            "Username (leave empty if none)", "Username",
+            "Password (leave empty if none)", "Password",
+            "Connecting…", "Wrong username or password", "Can't reach it: %1$s",
+            "That address is not a WebDAV server", "No audio files in that folder", "Refresh",
+            "The address can't be empty",
+            "Audio stays on the server, so it takes no space on the phone. Seeking works too.",
     };
 
     public static String s(String k) {

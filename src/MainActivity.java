@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.app.Dialog;
 import android.content.BroadcastReceiver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -23,9 +24,11 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -43,11 +46,14 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -87,6 +93,10 @@ public class MainActivity extends Activity {
 
     private final Handler ui = new Handler();
     private int tab = 0;
+    /** 自测用：加完网络位置后要接着播的那一条，等 PROPFIND 回来再起 */
+    private int pendingNetPlay = -1;
+    /** 自测用：起播几秒后自动跳到第 N 秒，验 Range 透传（-1 表示不跳） */
+    private int pendingSeekAt = -1;
 
     private final Runnable tickRun = new Runnable() {
         @Override
@@ -182,6 +192,23 @@ public class MainActivity extends Activity {
         final int plName = in == null ? -1 : in.getIntExtra("plname", -1);
         final int cleanLists = in == null ? -1 : in.getIntExtra("cleanlists", -1);
         final int plPlay = in == null ? -1 : in.getIntExtra("plplay", -1);
+        // 自测用：--ei exp 0 导出样本第 N 条；--es expsrc samples 导出整个来源。
+        // MIUI 把 adb 的点击封了，导出这条线只能从参数进。
+        final int expIdx = in == null ? -1 : in.getIntExtra("exp", -1);
+        final String expSrc = in == null ? null : in.getStringExtra("expsrc");
+        // 自测用：--ei expall 0 导出「我的录音」里第 N 个来源的全部曲目。
+        // 来源 key 是 content:// 长串，adb 传不进去，只好按序号。
+        final int expAll = in == null ? -1 : in.getIntExtra("expall", -1);
+        // 自测用：--es neturl http://ip:port/ --es netuser u --es netpass p 直接加网络位置；
+        // --ei netplay 0 加完立刻播第 0 条（异步，等 PROPFIND 回来再起播）
+        final String netUrl = in == null ? null : in.getStringExtra("neturl");
+        final String netUser = in == null ? "" : (in.getStringExtra("netuser") == null
+                ? "" : in.getStringExtra("netuser"));
+        final String netPass = in == null ? "" : (in.getStringExtra("netpass") == null
+                ? "" : in.getStringExtra("netpass"));
+        final int netPlay = in == null ? -1 : in.getIntExtra("netplay", -1);
+        // 自测用：--ei seekat 600 起播 3 秒后跳到 10:00，看代理有没有收到 Range
+        pendingSeekAt = in == null ? -1 : in.getIntExtra("seekat", -1);
         wantSleep = sleep;
         ui.postDelayed(new Runnable() {
             @Override
@@ -251,6 +278,43 @@ public class MainActivity extends Activity {
                     else startService(si);
                 }
                 if (imp != null) scanPath(imp);   // 支持 / 截图用：-e imp /sdcard/Download/xxx
+                android.util.Log.i("yeche", "afterInit exp=" + expIdx + " src=" + expSrc
+                        + " samples=" + samples.size());
+                if (expIdx >= 0 && expIdx < samples.size()) exportTrack(samples.get(expIdx));
+                if (expSrc != null) {
+                    Library.Source es = lib.find(expSrc);
+                    if (es != null) exportSource(es);
+                }
+                if (expAll >= 0) {
+                    StringBuilder sl = new StringBuilder();
+                    for (int i = 0; i < lib.sources.size(); i++) {
+                        Library.Source q = lib.sources.get(i);
+                        sl.append(i).append(':').append(q.name).append('(')
+                                .append(q.kind).append(',').append(q.tracks.size()).append(") ");
+                    }
+                    android.util.Log.i("yeche", "expall=" + expAll + " 共 " + lib.sources.size()
+                            + " 个来源 → " + sl);
+                    if (expAll < lib.sources.size()) exportSource(lib.sources.get(expAll));
+                }
+                android.util.Log.i("yeche", "neturl=" + netUrl + " user=" + netUser
+                        + " play=" + netPlay);
+                if (netUrl != null) {
+                    pendingNetPlay = netPlay;
+                    doAddNet(netUrl, netUser, netPass);
+                } else if (netPlay >= 0) {
+                    List<Library.Source> ns = new ArrayList<Library.Source>();
+                    for (Library.Source s : lib.sources) {
+                        if (s.kind == Library.K_NET) ns.add(s);
+                    }
+                    if (!ns.isEmpty() && netPlay < ns.get(0).tracks.size()) {
+                        tab = 1;
+                        openKey = ns.get(0).key;
+                        paintTabs();
+                        render();
+                        startTrack(ns.get(0).tracks.get(netPlay));
+                        autoSeek();
+                    }
+                }
                 if (sleep > 0) {
                     if (PlayerService.I != null) PlayerService.I.setSleep(sleep);
                     refreshBar();
@@ -299,9 +363,18 @@ public class MainActivity extends Activity {
         } else if ("picktracks".equals(open)) {
             List<Library.Source> pls = lib.playlists();
             if (!pls.isEmpty()) showPickTracks(pls.get(0), samples, T.s("src_samples"));
+        } else if ("netmenu".equals(open)) {
+            List<Library.Source> ns = new ArrayList<Library.Source>();
+            for (Library.Source s : lib.sources) {
+                if (s.kind == Library.K_NET) ns.add(s);
+            }
+            if (!ns.isEmpty()) showSrcMenu(ns.get(0));
         } else if ("trackmenu".equals(open)) {
             ensureView();
             if (!view.isEmpty()) showTrackMenu(view.get(0));
+        } else if ("srcmenu".equals(open)) {
+            // 截图用：来源菜单里的「全部导出」进不去就只能靠参数
+            if (!lib.sources.isEmpty()) showSrcMenu(lib.sources.get(0));
         } else if ("list".equals(open)) {
             List<Library.Source> pls = lib.playlists();
             if (!pls.isEmpty()) {
@@ -730,12 +803,25 @@ public class MainActivity extends Activity {
         List<Library.Source> trees = new ArrayList<Library.Source>();
         for (Library.Source s : lib.sources) {
             if (s.kind == Library.K_LIST) continue;
+            if (s.kind == Library.K_NET) continue;   // 网络位置单独一区，别跟本地文件夹混
             if (s.tracks.isEmpty() && !s.stale) continue;
             trees.add(s);
         }
         if (!trees.isEmpty()) {
             head(T.s("imp_head"));
             for (Library.Source s : trees) {
+                listBox.addView(srcRow(s, s.name, s.tracks.size()));
+                any = true;
+            }
+        }
+
+        List<Library.Source> nets = new ArrayList<Library.Source>();
+        for (Library.Source s : lib.sources) {
+            if (s.kind == Library.K_NET) nets.add(s);
+        }
+        if (!nets.isEmpty()) {
+            head(T.s("net_head"));
+            for (Library.Source s : nets) {
                 listBox.addView(srcRow(s, s.name, s.tracks.size()));
                 any = true;
             }
@@ -791,6 +877,217 @@ public class MainActivity extends Activity {
         });
         btns.addView(b2, weight());
         listBox.addView(btns);
+
+        // 网络位置单独一行：跟「导入文件夹」不是同一件事，混在一排会点错
+        Button b3 = flat("＋ " + T.s("net_add"), Theme.DIM, 12);
+        b3.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                addNetFlow();
+            }
+        });
+        listBox.addView(b3);
+    }
+
+    // ---------------------------------------------------------------- 网络位置
+
+    private String lastNetUrl() {
+        return getSharedPreferences("yeche", MODE_PRIVATE).getString("net_url", "");
+    }
+
+    private String lastNetUser() {
+        return getSharedPreferences("yeche", MODE_PRIVATE).getString("net_user", "");
+    }
+
+    private void addNetFlow() {
+        askText(T.s("net_url"), T.s("net_url_hint"),
+                lastNetUrl().length() > 0 ? lastNetUrl() : "http://", new OnText() {
+                    @Override
+                    public void on(final String url) {
+                        final String u = url == null ? "" : url.trim();
+                        if (u.length() == 0) {
+                            toast(T.s("net_need_url"));
+                            return;
+                        }
+                        askText(T.s("net_user"), T.s("net_user_hint"), lastNetUser(),
+                                new OnText() {
+                                    @Override
+                                    public void on(final String user) {
+                                        askText(T.s("net_pass"), T.s("net_pass_hint"), "",
+                                                new OnText() {
+                                                    @Override
+                                                    public void on(String pass) {
+                                                        doAddNet(u,
+                                                                user == null ? "" : user.trim(),
+                                                                pass == null ? "" : pass);
+                                                    }
+                                                });
+                                    }
+                                });
+                    }
+                });
+    }
+
+    /** 连远端列目录。网络操作一律放后台，主线程只负责显示 */
+    private void doAddNet(final String url, final String user, final String pass) {
+        android.util.Log.i("yeche", "开始连 " + url);
+        toast(T.s("net_connecting"));
+        new Thread(new Runnable() {
+            public void run() {
+                List<NetDav.Entry> es = null;
+                NetDav.Err err = null;
+                try {
+                    es = NetDav.listAll(url, user, pass, 3);
+                } catch (NetDav.Err e) {
+                    err = e;
+                } catch (Throwable e) {
+                    err = new NetDav.Err(NetDav.Err.NET, String.valueOf(e.getMessage()));
+                }
+                final List<NetDav.Entry> fes = es;
+                final NetDav.Err ferr = err;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        netDone(url, user, pass, fes, ferr);
+                    }
+                });
+            }
+        }, "dav-add").start();
+    }
+
+    private void netDone(String url, String user, String pass,
+                         List<NetDav.Entry> es, NetDav.Err err) {
+        android.util.Log.i("yeche", "连完了 err=" + err
+                + " 条目=" + (es == null ? -1 : es.size()));
+        if (err != null) {
+            if (err.kind == NetDav.Err.AUTH) toast(T.s("net_bad_auth"));
+            else if (err.kind == NetDav.Err.NOT_DAV) toast(T.s("net_not_dav"));
+            else toast(T.f("net_unreach", err.getMessage() == null ? "?" : err.getMessage()));
+            return;
+        }
+        if (es == null || es.isEmpty()) {
+            toast(T.s("net_empty"));
+            return;
+        }
+        String key = trimUrl(url);
+        getSharedPreferences("yeche", MODE_PRIVATE).edit()
+                .putString("net_url", key).putString("net_user", user).apply();
+        Library.Source s = lib.addNet(key, nameOfUrl(key));
+        fillNet(s, es);
+        lib.net.put(key, new String[]{user, pass});
+        lib.save();
+        tab = 1;
+        openKey = key;
+        paintTabs();
+        render();
+        toast(T.f("added_n", s.tracks.size()));
+        if (pendingNetPlay >= 0 && pendingNetPlay < s.tracks.size()) {
+            startTrack(s.tracks.get(pendingNetPlay));
+            autoSeek();
+        }
+        pendingNetPlay = -1;
+    }
+
+    /** 把一次 PROPFIND 的结果灌进来源；刷新也走这里 */
+    private void fillNet(Library.Source s, List<NetDav.Entry> es) {
+        s.tracks.clear();
+        s.stale = false;
+        long now = System.currentTimeMillis();
+        for (NetDav.Entry e : es) {
+            Library.Track t = new Library.Track();
+            t.key = s.key;
+            t.uri = e.url;
+            t.name = stripAudioExt(e.name);
+            t.desc = "";
+            t.size = e.size;
+            t.added = now;
+            t.mtime = now;
+            s.tracks.add(t);
+        }
+    }
+
+    /** 自测用：起播 3 秒后跳到 pendingSeekAt 秒，验证 Range 透传 */
+    private void autoSeek() {
+        if (pendingSeekAt < 0) return;
+        final int at = pendingSeekAt;
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (PlayerService.I != null) {
+                    android.util.Log.i("yeche", "自动跳到 " + at + " 秒");
+                    PlayerService.I.seekTo(at * 1000);
+                }
+            }
+        }, 3000);
+    }
+
+    private void refreshNet(final Library.Source s) {
+        String[] a = lib.net.get(s.key);
+        final String user = a == null ? "" : a[0];
+        final String pass = a == null ? "" : a[1];
+        toast(T.s("net_connecting"));
+        new Thread(new Runnable() {
+            public void run() {
+                List<NetDav.Entry> es = null;
+                NetDav.Err err = null;
+                try {
+                    es = NetDav.listAll(s.key, user, pass, 3);
+                } catch (NetDav.Err e) {
+                    err = e;
+                } catch (Throwable e) {
+                    err = new NetDav.Err(NetDav.Err.NET, String.valueOf(e.getMessage()));
+                }
+                final List<NetDav.Entry> fes = es;
+                final NetDav.Err ferr = err;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (ferr != null) {
+                            if (ferr.kind == NetDav.Err.AUTH) toast(T.s("net_bad_auth"));
+                            else toast(T.f("net_unreach",
+                                    ferr.getMessage() == null ? "?" : ferr.getMessage()));
+                            return;
+                        }
+                        if (fes == null || fes.isEmpty()) {
+                            toast(T.s("net_empty"));
+                            return;
+                        }
+                        fillNet(s, fes);
+                        lib.save();
+                        render();
+                        toast(T.f("added_n", s.tracks.size()));
+                    }
+                });
+            }
+        }, "dav-refresh").start();
+    }
+
+    private static String trimUrl(String u) {
+        String s = u == null ? "" : u.trim();
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    /** 地址末段当名字；根目录就用主机名 */
+    private static String nameOfUrl(String key) {
+        String k = key;
+        int q = k.indexOf('?');
+        if (q > 0) k = k.substring(0, q);
+        int sl = k.lastIndexOf('/');
+        String tail = sl >= 0 ? k.substring(sl + 1) : k;
+        if (tail.length() == 0) {
+            int p = k.indexOf("://");
+            tail = p > 0 ? k.substring(p + 3) : k;
+        }
+        try {
+            tail = java.net.URLDecoder.decode(tail, "UTF-8");
+        } catch (Throwable ignored) {
+        }
+        return tail.length() == 0 ? T.s("net_head") : tail;
+    }
+
+    private static String stripAudioExt(String n) {
+        if (n == null) return "";
+        int d = n.lastIndexOf('.');
+        if (d > 0 && n.length() - d <= 6) return n.substring(0, d);
+        return n;
     }
 
     /**
@@ -1164,6 +1461,15 @@ public class MainActivity extends Activity {
                 renameSource(s);
             }
         }));
+        // 网络上的曲目本来就在服务器上，没有「导出到电脑」这回事
+        if (s.kind != Library.K_NET) {
+            card.addView(mrow(T.s("exp_src"), false, new Runnable() {
+                public void run() {
+                    close();
+                    exportSource(s);
+                }
+            }));
+        }
         if (pl) {
             card.addView(mrow(T.s(s.fav ? "list_unfav" : "list_fav"), false, new Runnable() {
                 public void run() {
@@ -1173,6 +1479,13 @@ public class MainActivity extends Activity {
                     toast(T.s(s.fav ? "fav_add" : "fav_del"));
                     render();
                     scrollTop();
+                }
+            }));
+        } else if (s.kind == Library.K_NET) {
+            card.addView(mrow(T.s("net_refresh"), false, new Runnable() {
+                public void run() {
+                    close();
+                    refreshNet(s);
                 }
             }));
         } else {
@@ -1234,6 +1547,17 @@ public class MainActivity extends Activity {
                 showAddToList(t);
             }
         }));
+        // 网络曲目读不了 ContentResolver，导出这条路走不通，菜单里就不摆
+        boolean netTrack = t.uri != null && (t.uri.startsWith("http://")
+                || t.uri.startsWith("https://"));
+        if (!netTrack) {
+            card.addView(mrow(T.s("exp_track"), false, new Runnable() {
+                public void run() {
+                    close();
+                    exportTrack(t);
+                }
+            }));
+        }
         // 自定义列表里移出，只是从这一组拿掉，文件和收藏都还在
         boolean inList = t.key != null && !"samples".equals(t.key) && !"hist".equals(t.key);
         if (inList) {
@@ -2832,6 +3156,285 @@ public class MainActivity extends Activity {
         }
         card.addView(divider());
         card.addView(mrow(T.s("cancel"), false, new Runnable() {
+            public void run() {
+                close();
+            }
+        }));
+        sheet(card, false);
+    }
+
+    // ---------------------------------------------------------------- 导出给言札
+    /*
+     * 为什么要有这个：手机里的录音，电脑那边读不到。想转写就得先把音频
+     * 搬到一个两边都能到的地方。言札在电脑上、夜车厢在手机上，中间没有
+     * 账号也没有云端 —— 那就用一个文件夹当中转站：
+     *
+     *     Download/夜车厢/导出/<来源名>/
+     *
+     * 用户用数据线或网盘把这个文件夹带走，在言札里点「文件夹」选它，
+     * 整批就排进转写队列了。清单.txt 里记着每条的名字、时长和标记点，
+     * 稿子对不上耳朵时能拿它回头找。
+     *
+     * Android 10 起不能直接往 Download 写（分区存储），所以走 MediaStore；
+     * 更老的机器退回直接写文件，manifest 里那条权限限定了 maxSdkVersion=28。
+     */
+    private static final String EXP_DIR = "夜车厢/导出";
+
+    private void exportTrack(final Library.Track t) {
+        List<Library.Track> one = new ArrayList<Library.Track>();
+        one.add(t);
+        exportTo(one, safeName(t.name));
+    }
+
+    private void exportSource(final Library.Source s) {
+        if (s == null || s.tracks.isEmpty()) {
+            toast(T.s("exp_none"));
+            return;
+        }
+        exportTo(new ArrayList<Library.Track>(s.tracks), safeName(s.name));
+    }
+
+    /** 文件名里不能有斜杠冒号之类，统一换下划线；太长截断，别撑爆某些文件系统 */
+    private String safeName(String s) {
+        if (s == null || s.trim().length() == 0) return "未命名";
+        String r = s.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_").trim();
+        if (r.length() == 0) r = "未命名";
+        return r.length() > 60 ? r.substring(0, 60) : r;
+    }
+
+    private void exportTo(final List<Library.Track> ts, final String folder) {
+        final int n = ts.size();
+        android.util.Log.i("yeche", "导出开始：" + folder + " 共 " + n + " 条");
+        toast(T.f("exp_doing", 0, n));
+        new Thread(new Runnable() {
+            public void run() {
+                int ok = 0;
+                String err = null;
+                StringBuilder man = new StringBuilder();
+                man.append("夜车厢 · 导出清单\n");
+                man.append("来源：").append(folder).append('\n');
+                man.append("时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm",
+                        Locale.CHINA).format(new Date())).append('\n');
+                man.append("共 ").append(n).append(" 条\n\n");
+
+                for (int i = 0; i < n; i++) {
+                    Library.Track t = ts.get(i);
+                    // 序号前缀：同名曲目不会互相覆盖，顺序也跟播放列表一致
+                    String base = String.format(Locale.US, "%02d - %s", i + 1, safeName(t.name));
+                    try {
+                        String wrote = copyOut(t.uri, folder, base);
+                        if (wrote == null) throw new Exception("读不到文件");
+                        ok++;
+                        man.append(i + 1).append(". ").append(wrote);
+                        if (t.sec > 0) man.append('\t').append(mmss(t.sec * 1000L));
+                        List<Integer> mk = marksOf(t.uri);
+                        if (!mk.isEmpty()) {
+                            man.append('\t');
+                            for (int k = 0; k < mk.size(); k++) {
+                                if (k > 0) man.append(", ");
+                                man.append(T.f("exp_mark", mmss(mk.get(k) * 1000L)));
+                            }
+                        }
+                        man.append('\n');
+                    } catch (Throwable e) {
+                        android.util.Log.e("yeche", "export " + t.name + " 失败", e);
+                        man.append(i + 1).append(". ").append(t.name)
+                                .append("\t导出失败：").append(e.getMessage()).append('\n');
+                        if (err == null) err = String.valueOf(e.getMessage());
+                    }
+                    final int done = i + 1;
+                    if (done == n || done % 5 == 0) {
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                toast(T.f("exp_doing", done, n));
+                            }
+                        });
+                    }
+                }
+
+                try {
+                    writeText(folder, "清单.txt", man.toString());
+                } catch (Throwable ignored) {
+                }
+
+                final int fok = ok;
+                final String ferr = err;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (fok == 0) {
+                            toast(T.f("exp_fail", ferr == null ? "?" : ferr));
+                            return;
+                        }
+                        showExportDone(fok, expWhere(folder));
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /**
+     * 复制一条音频出去，返回落盘的文件名（带扩展名）；读不到返回 null。
+     * 扩展名只从原文件名取，不从我们自己拼的 base 里找 —— 「第1.5回」这种
+     * 名字里的点会把扩展名认错。
+     */
+    private String copyOut(String uriStr, String folder, String base) throws Exception {
+        Uri u = Uri.parse(uriStr);
+        String ext = "";
+        String src = queryName(u);
+        if (src != null) {
+            int d = src.lastIndexOf('.');
+            if (d > 0 && d < src.length() - 1) ext = src.substring(d).toLowerCase(Locale.US);
+        }
+        String name = base + ext;
+
+        // 样本是 file://（内置解压出来的），用户导入的是 content://。
+        // ContentResolver 只认后者，对 file:// 会直接抛 FileNotFoundException ——
+        // 所以这里分开走，别指望一条路通吃。
+        InputStream in;
+        if ("file".equals(u.getScheme())) {
+            File f = new File(u.getPath());
+            if (!f.exists()) return null;
+            in = new java.io.FileInputStream(f);
+        } else {
+            in = getContentResolver().openInputStream(u);
+        }
+        if (in == null) return null;
+        OutputStream out = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, mimeOf(ext));
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/" + EXP_DIR + "/" + folder);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri item = getContentResolver().insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (item == null) throw new Exception("系统不让写 Download");
+                out = getContentResolver().openOutputStream(item);
+                if (out == null) throw new Exception("打不开目标文件");
+                pump(in, out);
+                out.close();
+                out = null;
+                // IS_PENDING 归零，文件才对其他应用可见（电脑、网盘才看得到）
+                ContentValues cv2 = new ContentValues();
+                cv2.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(item, cv2, null, null);
+                return name;
+            }
+            File dir = expDir(folder);
+            out = new FileOutputStream(new File(dir, name));
+            pump(in, out);
+            out.close();
+            out = null;
+            return name;
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (out != null) out.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void pump(InputStream in, OutputStream out) throws Exception {
+        byte[] buf = new byte[64 * 1024];
+        int r;
+        while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+        out.flush();
+    }
+
+    private File expDir(String folder) throws Exception {
+        // 老系统（API 28 及以下）没有分区存储，写公共 Download 要存储权限。
+        // 这个 App 一条存储权限都不要，所以退回应用自己的外部目录 ——
+        // 数据线连电脑同样能拷走，只是网盘 App 一般扫不到。
+        File base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (base == null) base = getFilesDir();
+        File d = new File(base, EXP_DIR + "/" + folder);
+        if (!d.exists() && !d.mkdirs() && !d.exists()) throw new Exception("建不了目录");
+        return d;
+    }
+
+    /** 给人看的落点路径，两条分支不一样，别让用户照着提示找不到 */
+    private String expWhere(String folder) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            return "Download/" + EXP_DIR + "/" + folder;
+        }
+        return "Android/data/" + getPackageName() + "/files/Download/"
+                + EXP_DIR + "/" + folder;
+    }
+
+    private void writeText(String folder, String name, String text) throws Exception {
+        byte[] b = text.getBytes("UTF-8");
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            cv.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/" + EXP_DIR + "/" + folder);
+            Uri item = getContentResolver().insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (item == null) return;
+            OutputStream o = getContentResolver().openOutputStream(item);
+            if (o != null) {
+                o.write(b);
+                o.flush();
+                o.close();
+            }
+            return;
+        }
+        FileOutputStream o = new FileOutputStream(new File(expDir(folder), name));
+        o.write(b);
+        o.flush();
+        o.close();
+    }
+
+    private String queryName(Uri u) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(u, null, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                int i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (i >= 0) return c.getString(i);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                if (c != null) c.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        String p = u.getLastPathSegment();
+        if (p == null) return null;
+        int s = p.lastIndexOf('/');
+        return s >= 0 ? p.substring(s + 1) : p;
+    }
+
+    private String mimeOf(String ext) {
+        if (".mp3".equals(ext)) return "audio/mpeg";
+        if (".m4a".equals(ext)) return "audio/mp4";
+        if (".aac".equals(ext)) return "audio/aac";
+        if (".wav".equals(ext)) return "audio/wav";
+        if (".flac".equals(ext)) return "audio/flac";
+        if (".ogg".equals(ext) || ".opus".equals(ext)) return "audio/ogg";
+        if (".wma".equals(ext)) return "audio/x-ms-wma";
+        if (".mp4".equals(ext)) return "video/mp4";
+        if (".mkv".equals(ext)) return "video/x-matroska";
+        return "application/octet-stream";
+    }
+
+    private void showExportDone(int n, String folder) {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("exp_head")));
+        TextView tv = text(T.f("exp_tip", n, folder), 13, Theme.SUB);
+        tv.setLineSpacing(dp(4), 1f);
+        tv.setPadding(dp(18), dp(4), dp(18), dp(16));
+        card.addView(tv);
+        card.addView(divider());
+        card.addView(mrow(T.s("ok"), true, new Runnable() {
             public void run() {
                 close();
             }

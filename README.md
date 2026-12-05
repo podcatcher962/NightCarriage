@@ -83,6 +83,21 @@ point it at.
   tap one to jump back, long-press to delete.
 
     ![Marks and timer on the player bar](docs/shot-player.png)
+- **Network locations (WebDAV).** Long recordings usually live on a PC or a NAS — no need to copy
+  them onto the phone first. "＋ Network location" at the bottom of My Recordings asks for a URL,
+  a user and a password; once connected it becomes a card just like a local folder, and it sorts,
+  favourites and joins playlists the same way. Sub-folders are walked level by level.
+  Dragging the seek bar asks the server for that very byte range (a tiny loopback proxy inside the
+  app adds the credentials the player can't send), so it does not re-download from the start, and
+  resume still works after the process is killed. SMB is not done yet.
+- **Export to a PC, hand it to YanZha.** Long-press a track for "Export this track", or the source
+  menu for "Export all". Audio is copied to `Download/夜车厢/导出/<source>/` as `01 - title`,
+  so same-named tracks never collide, with a `清单.txt` alongside it: source, time, each title,
+  its length and the marks you left. Take that folder to your computer — cable or cloud drive —
+  and select the audio files in YanZha to queue the whole batch for transcription.
+  Writing to public storage goes through MediaStore, so the app still requests **no storage
+  permission at all**; Android 9 and older fall back to the app's own external directory,
+  which a USB cable can still reach.
 - **Resume.** Each recording remembers where you stopped. Close the app, reboot, or let the system
   clear it from memory — tap the same recording and it carries on.
 - **Draggable progress bar.** Jump anywhere in a track.
@@ -93,11 +108,20 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.7.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.9.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,813,047 B (89.5 MiB), versionCode 10700, minSdk 23 |
+| APK | 93,829,431 B (89.5 MiB), versionCode 19000, minSdk 23 |
+| Storage permissions | none — `aapt2 dump permissions` is line-for-line identical to 1.8.0 (network, wake lock, notifications, package install) |
+| Network location | connected to a local WebDAV (3 files + 1 sub-folder) → 4 entries listed, the one inside the sub-folder included |
+| Seek on network | jumped to 600 s after start; proxy log shows `Range: bytes=5084228-` straight to the server, playback continued to 611 s |
+| Resume on network | played to 606 s, `force-stop`, reopened → resumed at 606 s |
+| Network errors | wrong password → "账号或密码不对"; server stopped → "连不上：没有响应" |
+| Export one | built-in sample "卧铺车厢" → `Download/夜车厢/导出/卧铺车厢/01 - 卧铺车厢.ogg` plus `清单.txt`, listing 20:00 |
+| Export a set | a 4-track folder → 4 mp3 (105 MB) plus a manifest; lengths 41:58 / 36:54 / 37:33 / 29:24 match the files |
+| Export a list | a custom list of 3 → 3 ogg plus a manifest (20:00 / 20:00 / 32:06); exporting the same list again added `(1)` copies and left the originals alone |
+| Export result | after `adb pull` to a PC the 4 files and the manifest are complete — numbering and lengths line up |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
 | Playlists | a new list reads "0 tracks"; after adding three it reads "3 tracks · 1 h 12 min", in the order they were added |

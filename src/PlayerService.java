@@ -418,7 +418,15 @@ public class PlayerService extends Service {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
-            mp.setDataSource(this, Uri.parse(u));
+            // 网络曲目走本地代理：MediaPlayer 带不了 Authorization 头，
+            // 由 127.0.0.1 那一层替我们加。曲库里存的仍是远端地址，
+            // 断点续听、收藏、历史都按远端地址记，端口变了也不会错位
+            String src = LocalDav.get(this).localize(u);
+            if (src != null && (src.startsWith("http://") || src.startsWith("https://"))) {
+                mp.setDataSource(src);
+            } else {
+                mp.setDataSource(this, Uri.parse(u));
+            }
             // 设了「这段播完就停」就别循环，否则 onCompletion 永远不会来
             // 单曲循环才交给 MediaPlayer 自己转；别的模式要等 onCompletion
             // 来决定下一条是谁，交给它循环就永远不会回调

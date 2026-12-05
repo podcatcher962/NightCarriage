@@ -44,6 +44,8 @@ public class Library {
     public static final int K_FILES = 2;
     /** 自己攒的播放列表：存的是引用，不复制文件，顺序就是加入顺序 */
     public static final int K_LIST = 3;
+    /** WebDAV 上的目录。曲目 uri 就是远端地址，播的时候由本地代理加认证 */
+    public static final int K_NET = 4;
 
     public static final int SORT_NAME = 0;
     public static final int SORT_MTIME = 1;
@@ -78,10 +80,19 @@ public class Library {
     public final Set<String> favs = new LinkedHashSet<String>();
     public int sort = SORT_NAME;
 
+    /**
+     * 网络来源的账号密码，key 是远端根地址。
+     *
+     * 单独存 net.tsv，不混进 library.tsv —— 那份会被导出、会被截图，
+     * 而且清曲库时不该顺手把密码也清掉。
+     */
+    public final Map<String, String[]> net = new HashMap<String, String[]>();
+
     private final Map<String, Integer> durCache = new HashMap<String, Integer>();
 
     private File libFile;
     private File durFile;
+    private File netFile;
 
     // ------------------------------------------------------------ 读写
 
@@ -89,9 +100,12 @@ public class Library {
         File dir = c.getFilesDir();
         libFile = new File(dir, "library.tsv");
         durFile = new File(dir, "durations.tsv");
+        netFile = new File(dir, "net.tsv");
         sources.clear();
         favs.clear();
+        net.clear();
         loadDur();
+        loadNet();
         if (!libFile.exists()) return;
         BufferedReader r = null;
         try {
@@ -151,7 +165,78 @@ public class Library {
         sb.append("P\t").append(sort).append("\t0\n");
         write(libFile, sb.toString());
         saveDur();
+        saveNet();
     }
+
+    /** net.tsv：每行「根地址 \t 账号 \t 密码」。地址里不会有制表符，不用转义 */
+    private void loadNet() {
+        if (netFile == null || !netFile.exists()) return;
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream(netFile), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] p = line.split("\t", -1);
+                if (p.length < 3 || p[0].length() == 0) continue;
+                net.put(p[0], new String[]{p[1], p[2]});
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            close(r);
+        }
+    }
+
+    private void saveNet() {
+        if (netFile == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String[]> e : net.entrySet()) {
+            String[] v = e.getValue();
+            sb.append(e.getKey()).append('\t').append(v[0]).append('\t').append(v[1]).append('\n');
+        }
+        write(netFile, sb.toString());
+    }
+
+    /**
+     * 给本地代理用：这个远端地址该用哪套账号。
+     * 按最长前缀匹配 —— 一个 NAS 上可能挂了两个账号能进的目录。
+     */
+    public static String[] authFor(Context c, String url) {
+        File f = new File(c.getFilesDir(), "net.tsv");
+        if (!f.exists()) return null;
+        long mt = f.lastModified();
+        if (cache == null || cacheAt != mt || !cacheFile.equals(f)) {
+            Map<String, String[]> m = new HashMap<String, String[]>();
+            BufferedReader r = null;
+            try {
+                r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] p = line.split("\t", -1);
+                    if (p.length >= 3) m.put(p[0], new String[]{p[1], p[2]});
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                close(r);
+            }
+            cache = m;
+            cacheAt = mt;
+            cacheFile = f;
+        }
+        String best = null;
+        String[] hit = null;
+        for (Map.Entry<String, String[]> e : cache.entrySet()) {
+            if (url.startsWith(e.getKey())
+                    && (best == null || e.getKey().length() > best.length())) {
+                best = e.getKey();
+                hit = e.getValue();
+            }
+        }
+        return hit;
+    }
+
+    private static Map<String, String[]> cache;
+    private static long cacheAt;
+    private static File cacheFile = new File("");
 
     private void loadDur() {
         durCache.clear();
@@ -194,6 +279,18 @@ public class Library {
         s.kind = K_TREE;
         s.key = key;
         s.name = name == null || name.length() == 0 ? "未命名" : name;
+        sources.add(s);
+        return s;
+    }
+
+    /** 网络位置：key 就是远端根地址，同一个地址加两次还是同一张卡 */
+    public Source addNet(String key, String name) {
+        Source s = find(key);
+        if (s != null) return s;
+        s = new Source();
+        s.kind = K_NET;
+        s.key = key;
+        s.name = name == null || name.length() == 0 ? "网络位置" : name;
         sources.add(s);
         return s;
     }
