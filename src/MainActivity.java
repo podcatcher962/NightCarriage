@@ -293,6 +293,12 @@ public class MainActivity extends Activity {
         else if ("delconfirm".equals(open)) {
             List<Library.Source> pls = lib.playlists();
             if (!pls.isEmpty()) confirmRemove(pls.get(0));
+        } else if ("picksrc".equals(open)) {
+            List<Library.Source> pls = lib.playlists();
+            if (!pls.isEmpty()) showPickSource(pls.get(0));
+        } else if ("picktracks".equals(open)) {
+            List<Library.Source> pls = lib.playlists();
+            if (!pls.isEmpty()) showPickTracks(pls.get(0), samples, T.s("src_samples"));
         } else if ("trackmenu".equals(open)) {
             ensureView();
             if (!view.isEmpty()) showTrackMenu(view.get(0));
@@ -1043,8 +1049,17 @@ public class MainActivity extends Activity {
                 });
                 listBox.addView(b);
             } else if (isList) {
-                // 自己建的列表，空着的时候得告诉人怎么往里放
+                // 自己建的列表，空着的时候得告诉人怎么往里放，并且给个能点的入口
                 note(T.s("empty_list"));
+                final Library.Source empty = src;
+                Button add = flat(T.s("add_tracks"), Theme.ACC, 12);
+                add.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showPickSource(empty);
+                    }
+                });
+                listBox.addView(add);
             } else {
                 note(T.s(FAV_KEY.equals(openKey) ? "empty_fav"
                         : HIST_KEY.equals(openKey) ? "empty_hist" : "empty_m"));
@@ -1062,6 +1077,19 @@ public class MainActivity extends Activity {
                 }
             });
             listBox.addView(cl);
+        }
+
+        // 从列表出发也能往里加：不用先跑去别的页面找那条曲目
+        if (isList) {
+            final Library.Source dst = src;
+            Button add = flat(T.s("add_tracks"), Theme.ACC, 12);
+            add.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showPickSource(dst);
+                }
+            });
+            listBox.addView(add);
         }
     }
 
@@ -1249,6 +1277,104 @@ public class MainActivity extends Activity {
                 toast(T.f(seed != null ? "added_to_list" : "list_added", s.name));
             }
         });
+    }
+
+    /**
+     * 从列表出发往里加：先选一个来源（文件夹 / 单曲 / 样本），
+     * 再逐条点 ＋。另一条路是长按曲目选「加入列表」，两个方向都通。
+     */
+    private void showPickSource(final Library.Source dest) {
+        close();
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("pick_src")));
+        if (!samples.isEmpty()) {
+            card.addView(mrow(T.s("src_samples") + " · " + T.cnt(samples.size()), false,
+                    new Runnable() {
+                        public void run() {
+                            showPickTracks(dest, samples, T.s("src_samples"));
+                        }
+                    }));
+        }
+        int n = 0;
+        for (final Library.Source s : lib.sources) {
+            if (s.kind == Library.K_LIST || s.tracks.isEmpty()) continue;
+            n++;
+            card.addView(mrow(s.name + " · " + T.cnt(s.tracks.size()), false,
+                    new Runnable() {
+                        public void run() {
+                            showPickTracks(dest, s.tracks, s.name);
+                        }
+                    }));
+        }
+        if (n == 0 && samples.isEmpty()) note2(card, T.s("empty_m"));
+        sheet(card, n > 6);
+    }
+
+    /** 某个来源里的曲目，右边一个 ＋，点一下进列表，进去后变 ✓ */
+    private void showPickTracks(final Library.Source dest, List<Library.Track> src, String title) {
+        close();
+        LinearLayout card = panel();
+        card.addView(sheetTitle(title));
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        for (final Library.Track t : src) {
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(dp(18), dp(9), dp(10), dp(9));
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView nm = new TextView(this);
+            nm.setText(t.name);
+            nm.setTextColor(Theme.TXT);
+            nm.setTextSize(14);
+            nm.setMaxLines(1);
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(nm);
+            TextView mt = new TextView(this);
+            mt.setText(t.sec > 0 ? human(t.sec) : "…");
+            mt.setTextColor(Theme.DIM);
+            mt.setTextSize(11);
+            mt.setPadding(0, dp(2), 0, 0);
+            col.addView(mt);
+            r.addView(col, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView plus = new TextView(this);
+            final boolean has = lib.listHas(dest, t.uri);
+            plus.setText(has ? "✓" : "＋");
+            plus.setTextColor(has ? Theme.DIM : Theme.ACC);
+            plus.setTextSize(has ? 16 : 18);
+            plus.setGravity(Gravity.CENTER);
+            plus.setPadding(dp(14), dp(6), dp(10), dp(6));
+            plus.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (lib.listHas(dest, t.uri)) {
+                        toast(T.f("already_in_list", dest.name));
+                        return;
+                    }
+                    lib.addToList(dest, t);
+                    lib.save();
+                    plus.setText("✓");
+                    plus.setTextColor(Theme.DIM);
+                    plus.setTextSize(16);
+                    toast(T.s("added_one"));
+                    render();
+                }
+            });
+            r.addView(plus);
+            box.addView(r);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(box);
+        card.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        sheet(card, true);
     }
 
     /** 加入列表：列出现有的自定义列表，已经收过的打勾 */

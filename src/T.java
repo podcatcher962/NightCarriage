@@ -34,6 +34,7 @@ public class T {
             "imp_head", "pl_head", "new_list", "add_to_list", "added_to_list",
             "already_in_list", "empty_list", "del_list", "del_list_q",
             "list_fav", "list_unfav", "list_added", "pl_cnt",
+            "add_tracks", "pick_src", "added_one",
     };
 
     private static final String[] ZH = {
@@ -95,6 +96,7 @@ public class T {
             "「%1$s」里已经有了", "这个列表还是空的。在任意曲目上长按，选「加入列表」就能放进来。",
             "删除列表", "删掉这个列表？里面的曲目和文件都不动，只是不再显示这一组。",
             "收藏这个列表", "取消收藏这个列表", "已建好「%1$s」", "%1$d 首",
+            "＋ 添加曲目", "从哪儿挑", "已加入",
     };
 
     private static final String[] EN = {
@@ -167,6 +169,7 @@ public class T {
             "Delete this playlist? The tracks and files stay put; only this grouping goes away.",
             "Favourite this playlist", "Unfavourite this playlist",
             "Created \"%1$s\"", "%1$d tracks",
+            "+ Add tracks", "Pick from", "Added",
     };
 
     public static String s(String k) {

@@ -39,8 +39,9 @@ point it at.
   thing from the ☆ on the player bar, which marks a moment. Anything played shows up under Recently
   played, up to a hundred entries, with no duplicates.
 - **Playlists of your own.** Gather a few tracks from different folders into one list — "the rainy
-  night ones". Tap "+ New playlist" at the bottom of My audio, name it, then long-press any track
-  and choose "Add to playlist". A playlist keeps the order you added things in and ignores the sort;
+  night ones". Tap "+ New playlist" at the bottom of My audio, name it, then either long-press a
+  track and choose "Add to playlist", or tap "+ Add tracks" at the bottom of the playlist and pick
+  a source to tick through. A playlist keeps the order you added things in and ignores the sort;
   a playlist can be favourited too, and favourites float to the top. Long-press a playlist to
   rename, favourite or delete it — deleting only hides that grouping, the files stay.
 
@@ -96,7 +97,7 @@ Numbers from the 1.7.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,808,951 B (89.5 MiB), versionCode 10700, minSdk 23 |
+| APK | 93,813,047 B (89.5 MiB), versionCode 10700, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
 | Playlists | a new list reads "0 tracks"; after adding three it reads "3 tracks · 1 h 12 min", in the order they were added |
