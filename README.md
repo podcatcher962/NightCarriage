@@ -108,11 +108,11 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.9.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.9.1 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,829,431 B (89.5 MiB), versionCode 19000, minSdk 23 |
+| APK | 93,829,431 B (89.5 MiB), versionCode 19100, minSdk 23 |
 | Storage permissions | none — `aapt2 dump permissions` is line-for-line identical to 1.8.0 (network, wake lock, notifications, package install) |
 | Network location | connected to a local WebDAV (3 files + 1 sub-folder) → 4 entries listed, the one inside the sub-folder included |
 | Seek on network | jumped to 600 s after start; proxy log shows `Range: bytes=5084228-` straight to the server, playback continued to 611 s |
@@ -135,6 +135,9 @@ Numbers from the 1.9.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 | Media session | `dumpsys media_session` reports the media button session as `cn.lanlan.yeche/yeche`; the shade shows the system media card with prev / pause / next |
 | Stop after track | jumped to 1:58:30, set the option, went to PAUSED at 1:59:59 instead of looping |
 | Marks | dropped at 5:23, star turned solid; still matched at 5:28 (±8 s window) |
+| About page | two buttons under the version: "Open the GitHub repository" (hands the official URL to the browser) and "Check for updates"; the body also prints the official address as selectable text |
+| Newer than the release | with 1.9.1 installed while 1.9.0 is the latest release, "Check for updates" reports that this build is newer than the official one and points back to the repository, instead of claiming it is up to date |
+| Version check | `aapt2 dump badging` reads versionName 1.9.1 / versionCode 19100, and `classes.dex` contains the new strings. Note the APK is byte-for-byte the same size as 1.9.0 — the dex grew but zipalign padding absorbed it, so file size is not a usable "did it rebuild" check |
 
 Every dialog in this build is drawn by the app: MIUI ignores the app's own light/dark choice for
 system dialogs and pops a `#666666` panel with `#0d0e10` text, which is barely readable. Text input

@@ -343,6 +343,8 @@ public class MainActivity extends Activity {
         else if ("marks".equals(open)) showMarks();
         else if ("battery".equals(open)) batterySetup();
         else if ("update".equals(open)) checkUpdate();
+        // 自测用：MIUI 封了 adb 模拟点击，验证「打开 GitHub 仓库」只能靠参数
+        else if ("repo".equals(open)) openUrl(REPO_PAGE);
         // 截图与自测用：MIUI 把 adb 的模拟点击封了，只能靠参数直接进页
         else if ("tracks".equals(open)) {
             if (!lib.sources.isEmpty()) openSource(lib.sources.get(0).key);
@@ -2426,7 +2428,9 @@ public class MainActivity extends Activity {
                 close();
                 if (err == null && info != null) {
                     String tag = info.tag.replaceAll("^[vV]", "");
-                    if (Update.cmp(tag, versionName()) > 0) showNew(tag, info);
+                    int d = Update.cmp(tag, versionName());
+                    if (d > 0) showNew(tag, info);
+                    else if (d < 0) showAhead(tag);   // 比官方还新 = 多半不是官方包
                     else showSame();
                 } else {
                     showUpdateFail();
@@ -2474,6 +2478,44 @@ public class MainActivity extends Activity {
                 }
             }, 800);
         }
+    }
+
+    /** 官方仓库页。写死在这里，不接受任何外部传进来的地址 */
+    private static final String REPO_PAGE =
+            "https://github.com/" + Update.REPO;
+
+    /** 交给浏览器打开官方页面。装回官方版靠它 */
+    private void openUrl(String u) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable e) {
+            toast(T.s("err"));
+        }
+    }
+
+    /** 手上这版比官方最新还高：提示可能不是官方包，给一条回官方的路 */
+    private void showAhead(final String tag) {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("check_update")));
+        TextView tv = text(T.s("update_ahead"), 14, Theme.TXT);
+        tv.setLineSpacing(dp(4), 1f);
+        tv.setPadding(dp(18), dp(6), dp(18), dp(16));
+        card.addView(tv);
+        card.addView(divider());
+        card.addView(mrow(T.s("open_repo"), false, new Runnable() {
+            public void run() {
+                close();
+                openUrl(REPO_PAGE);
+            }
+        }));
+        card.addView(mrow(T.s("ok"), true, new Runnable() {
+            public void run() {
+                close();
+            }
+        }));
+        sheet(card, true);
     }
 
     private void showSame() {
@@ -2600,6 +2642,14 @@ public class MainActivity extends Activity {
 
         card.addView(divider());
         if ("about".equals(which)) {
+            // 地址要能点：光把 github.com/... 写成一行字，用户没法复制、也没法点，
+            // 被转发改过的包就再也回不到官方版本了。
+            card.addView(mrow(T.s("open_repo"), false, new Runnable() {
+                public void run() {
+                    close();
+                    openUrl(REPO_PAGE);
+                }
+            }));
             card.addView(mrow(T.s("check_update"), true, new Runnable() {
                 public void run() {
                     close();

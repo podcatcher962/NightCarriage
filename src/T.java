@@ -18,6 +18,7 @@ public class T {
             "err", "nopicker", "close", "now", "preparing",
             "check_update", "checking", "update_new", "update_same",
             "update_fail", "download_install", "later", "open_browser",
+            "open_repo", "update_ahead",
             "update_from", "downloading", "need_install_perm", "go_settings",
             "note_rail", "timer_track", "mark_add", "mark_del", "marks",
             "mark_none", "stale_tree", "reselect", "truncated",
@@ -62,6 +63,9 @@ public class T {
             "没能连上 GitHub。可能是网络的事，也可能我还没发布过版本。\n\n"
                     + "你也可以直接用浏览器打开下载页。",
             "下载并安装", "稍后", "用浏览器打开",
+            "打开 GitHub 仓库",
+            "你这一版比官方最新版还新——可能不是官方发布的包。"
+                    + "点下面的「打开 GitHub 仓库」，从官方页面重新下载就回到官方版本。",
             "当前 %1$s　→　最新 %2$s",
             "开始下载，下完会跳出来让你安装",
             "系统要先允许「安装未知应用」。去设置里打开，回来再点一次就行。",
@@ -146,6 +150,8 @@ public class T {
             "Couldn't reach GitHub - either the network, or nothing has been released "
                     + "yet.\n\nYou can also open the download page in a browser.",
             "Download and install", "Later", "Open in browser",
+            "Open the GitHub repository",
+            "This build is newer than the official release - it is probably not an official package. Open the GitHub repository below and download it again from the official page.",
             "You have %1$s　→　latest %2$s",
             "Downloading - the installer will open when it finishes",
             "Android needs permission to install apps from this source. Open Settings, "
