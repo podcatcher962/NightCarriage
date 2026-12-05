@@ -64,28 +64,28 @@ import java.util.Set;
 public class MainActivity extends Activity {
 
     private static final int REQ_DIR = 21;
+    private static final int REQ_FILES = 22;
 
     private LinearLayout listBox;
     private TextView headSub;
     private TextView tabS, tabM;
     private TextView barTitle, barTime, timerBtn, prevBtn, playBtn, nextBtn;
-    private TextView markBtn;
+    private TextView markBtn, modeBtn;
     private SeekBar prog;
     private int wantSleep = -1;        // 冷启动带 --ei sleep 时，服务还没起，得随意图带过去
     private boolean dragging = false;   // 手指按在进度条上时，别让每秒的 tick 把它拽回去
     private LinearLayout bar;
 
-    /** 授权失效的文件夹：不报错、不静默，列表上方给一条能点的提示 */
-    private final List<String> staleTrees = new ArrayList<String>();
-    /** 超过五百条被截断了，得说一声，不然用户以为录音丢了 */
-    private boolean hitCap = false;
-
-    private final List<Track> samples = new ArrayList<Track>();
-    private final List<Track> mine = new ArrayList<Track>();
-    private final Set<String> trees = new HashSet<String>();
+    /** 曲库：导入过的文件夹、散装单曲、收藏、排序方式 */
+    private final Library lib = new Library();
+    /** 当前打开的列表；null 表示停在「列表总览」 */
+    private String openKey = null;
+    /** 当前页正在显示的曲目，已经按 lib.sort 排过 */
+    private final List<Library.Track> view = new ArrayList<Library.Track>();
+    /** 内置样本。随包展开，不进曲库文件，卸载才清 */
+    private final List<Library.Track> samples = new ArrayList<Library.Track>();
 
     private final Handler ui = new Handler();
-    private boolean scanning = false;
     private int tab = 0;
 
     private final Runnable tickRun = new Runnable() {
@@ -95,15 +95,6 @@ public class MainActivity extends Activity {
             ui.postDelayed(this, 1000);
         }
     };
-
-    static class Track {
-        Uri uri;
-        String name;
-        String desc;
-        int sec;
-        long size;
-        String cat;
-    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -121,11 +112,18 @@ public class MainActivity extends Activity {
         }
         paintSystemBars();
         buildUi();
-        loadTreeList();
+        lib.load(this);
+        migrateOldTrees();
+        // 播放历史是 1.6.0 才有的；早期测试版把毫秒当秒写进去过，
+        // 会显示成「1000 小时」。正式版第一次跑时清一遍，反正之前没有历史。
+        SharedPreferences hp = getSharedPreferences("yeche", MODE_PRIVATE);
+        if (!hp.getBoolean("hist_ok", false)) {
+            hp.edit().remove("hist").putBoolean("hist_ok", true).apply();
+        }
         installIfNeeded();
         loadSamples();
         render();
-        rescanTrees();
+        rescanAll();
         regDownload();
         ui.postDelayed(tickRun, 500);
     }
@@ -171,6 +169,10 @@ public class MainActivity extends Activity {
         final int seek = in == null ? -1 : in.getIntExtra("seek", -1);
         final boolean st = in != null && in.getIntExtra("stoptrack", 0) == 1;
         final int mk = in == null ? -1 : in.getIntExtra("mark", -1);
+        // 自测用：--ei mode 0..3，省得为了验顺序播放去点按钮
+        final int md = in == null ? -1 : in.getIntExtra("mode", -1);
+        // 自测用：--ei fav 0，MIUI 把 adb 的点击封了，收藏只能从参数进
+        final int favIdx = in == null ? -1 : in.getIntExtra("fav", -1);
         wantSleep = sleep;
         ui.postDelayed(new Runnable() {
             @Override
@@ -179,6 +181,14 @@ public class MainActivity extends Activity {
                 if (tb == 1) {
                     tab = 1;
                     paintTabs();
+                    render();
+                }
+                // 先定模式再起播：startTrack 会把当前模式塞进意图，
+                // 顺序反了的话服务会拿旧模式把刚设的覆盖掉
+                if (md >= 0) setMode(md);
+                if (favIdx >= 0 && favIdx < samples.size()) {
+                    lib.toggleFav(samples.get(favIdx).uri);
+                    lib.save();
                     render();
                 }
                 if (play >= 0 && play < samples.size()) startTrack(samples.get(play));
@@ -218,6 +228,11 @@ public class MainActivity extends Activity {
         else if ("marks".equals(open)) showMarks();
         else if ("battery".equals(open)) batterySetup();
         else if ("update".equals(open)) checkUpdate();
+        // 截图与自测用：MIUI 把 adb 的模拟点击封了，只能靠参数直接进页
+        else if ("tracks".equals(open)) {
+            if (!lib.sources.isEmpty()) openSource(lib.sources.get(0).key);
+        } else if ("sort".equals(open)) showSortSheet();
+        else if ("mode".equals(open)) showModeSheet();
         else showDoc(open);
     }
 
@@ -332,6 +347,12 @@ public class MainActivity extends Activity {
 
         ScrollView sc = new ScrollView(this);
         sc.setFillViewport(true);
+        // 这台机器（MIUI）会把滚动条画在左边，浅底上就是一道莫名其妙的白线；
+        // 列表本来就不长，关掉更干净。三种都设一遍，不同 ROM 认的不一样。
+        sc.setVerticalScrollBarEnabled(false);
+        sc.setHorizontalScrollBarEnabled(false);
+        sc.setScrollbarFadingEnabled(true);
+        sc.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         root.addView(sc, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -375,6 +396,19 @@ public class MainActivity extends Activity {
         barTime.setTextSize(11);
         barTime.setPadding(0, dp(2), 0, 0);
         info.addView(barTime);
+
+        // 播放模式：单曲 / 列表 / 顺序 / 随机。放在标题右边，
+        // 不用为了换模式去翻菜单——睡前手上一般只有一根手指是清醒的。
+        modeBtn = flat(modeLabel(modeFromPref()), Theme.SUB, 11);
+        modeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                PlayerService s = PlayerService.I;
+                int cur = s == null ? modeFromPref() : s.mode();
+                setMode((cur + 1) % 4);
+            }
+        });
+        top.addView(modeBtn);
 
         // 收藏：一条二十来分钟，总有那么几分钟想留着。点一下记当前位置，
         // 长按列出这条上所有的标记。☆ / ★ 的区别就是「这里有没有」。
@@ -547,11 +581,18 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- 列表
 
+    /** 收藏与历史是虚拟列表，没有对应的导入来源 */
+    private static final String FAV_KEY = "__fav";
+    private static final String HIST_KEY = "__hist";
+    private static final String SAMP_KEY = "__samples";
+
     private void render() {
         if (listBox == null) return;
         paintTabs();
         listBox.removeAllViews();
-        headSub.setText(T.f("stat", samples.size(), mine.size()));
+        int mineN = 0;
+        for (Library.Source s : lib.sources) mineN += s.tracks.size();
+        headSub.setText(T.f("stat", samples.size(), mineN));
         if (tab == 0) renderSamples();
         else renderMine();
         addFooter();
@@ -564,66 +605,478 @@ public class MainActivity extends Activity {
             return;
         }
         head(T.s("head_s"));
-        for (Track t : samples) listBox.addView(row(t));
+        view.clear();
+        view.addAll(samples);
+        for (Library.Track t : view) listBox.addView(row(t));
     }
 
     private void renderMine() {
-        if (mine.isEmpty()) {
-            // 空列表有两种：一种是真的还没导入，另一种是选过的文件夹授权没了。
-            // 不说清楚的话，第二种看起来就像「我的录音全丢了」。
-            if (!staleTrees.isEmpty()) {
-                note(T.s("stale_tree"));
-                Button rb = flat(T.s("reselect"), Theme.ACC, 13);
-                rb.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        pickTree();
-                    }
-                });
-                listBox.addView(rb);
-                return;
-            }
-            note(T.s("empty_m"));
-            Button b = flat(T.s("imp"), Theme.ACC, 13);
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    pickTree();
-                }
-            });
-            listBox.addView(b);
+        if (openKey != null) {
+            renderTracks();
             return;
         }
-        head(T.s("head_m"));
-        if (!staleTrees.isEmpty()) {
-            note(T.s("stale_tree"));
-            Button rb = flat(T.s("reselect"), Theme.ACC, 12);
-            rb.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    pickTree();
-                }
-            });
-            listBox.addView(rb);
+        renderSources();
+    }
+
+    /** 总览：每个导入的文件夹一张卡，散装单曲一张，收藏与历史各一张 */
+    private void renderSources() {
+        boolean any = false;
+        if (!samples.isEmpty()) {
+            listBox.addView(srcRow(SAMP_KEY, T.s("src_samples"), samples.size()));
+            any = true;
         }
-        if (hitCap) note(T.s("truncated"));
-        boolean anyRail = false;
-        for (Track t : mine) {
-            if (t.desc != null && t.desc.length() > 0) {
-                anyRail = true;
-                break;
-            }
+        for (Library.Source s : lib.sources) {
+            if (s.tracks.isEmpty() && !s.stale) continue;
+            listBox.addView(srcRow(s, s.name, s.tracks.size()));
+            any = true;
         }
-        if (anyRail) note(T.s("note_rail"));
-        for (Track t : mine) listBox.addView(row(t));
-        Button other = flat(T.s("imp2"), Theme.ACC, 12);
-        other.setOnClickListener(new View.OnClickListener() {
+        int favN = favList().size();
+        if (favN > 0) listBox.addView(srcRow(FAV_KEY, T.s("fav"), favN));
+        int histN = Library.history(this).size();
+        if (histN > 0) listBox.addView(srcRow(HIST_KEY, T.s("history"), histN));
+
+        if (!any) {
+            note(T.s("empty_m"));
+        }
+        boolean stale = false;
+        for (Library.Source s : lib.sources) if (s.stale) stale = true;
+        if (stale) note(T.s("stale_tree"));
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(10), 0, 0);
+        Button b1 = flat(T.s("import_files"), Theme.ACC, 12);
+        b1.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 pickTree();
             }
         });
-        listBox.addView(other);
+        btns.addView(b1, weight());
+        Button b2 = flat(T.s("import_file"), Theme.ACC, 12);
+        b2.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickFiles();
+            }
+        });
+        btns.addView(b2, weight());
+        listBox.addView(btns);
+    }
+
+    /**
+     * 列表卡片。src 为 null 表示内置样本，为 FAV_KEY / HIST_KEY 时是虚拟列表。
+     * 副标题给「N 首 · 总时长」——一个文件夹值不值得睡前打开，这两项最直观。
+     */
+    private View srcRow(final Object src, String name, int n) {
+        List<Library.Track> ts = tracksOf(src);
+        long sec = 0;
+        for (Library.Track t : ts) sec += t.sec;
+
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackgroundColor(Theme.CARD);
+        r.setPadding(dp(14), dp(13), dp(12), dp(13));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
+        r.setLayoutParams(lp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        r.addView(col, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView t1 = new TextView(this);
+        t1.setText(name);
+        t1.setTextColor(Theme.TXT);
+        t1.setTextSize(15);
+        t1.setMaxLines(1);
+        t1.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(t1);
+
+        TextView t2 = new TextView(this);
+        String cnt = T.f("cnt", n);
+        t2.setText(sec > 0 ? cnt + "  ·  " + human(sec) : cnt);
+        t2.setTextColor(Theme.DIM);
+        t2.setTextSize(11);
+        t2.setPadding(0, dp(4), 0, 0);
+        col.addView(t2);
+
+        TextView ar = new TextView(this);
+        ar.setText("›");
+        ar.setTextSize(20);
+        ar.setTextColor(Theme.DIM);
+        ar.setPadding(dp(8), 0, dp(2), 0);
+        r.addView(ar);
+
+        final String key = src == null ? null
+                : (src instanceof String ? (String) src : ((Library.Source) src).key);
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSource(key);
+            }
+        });
+        if (src instanceof Library.Source) {
+            r.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    showSrcMenu((Library.Source) src);
+                    return true;
+                }
+            });
+        }
+        return r;
+    }
+
+    /**
+     * 收藏的曲目。
+     *
+     * 曲库里存的是 uri，回指时先查导入的列表，再查内置样本——样本不在
+     * 曲库里，只查 sources 的话「收藏了样本却看不到」。
+     */
+    private List<Library.Track> favList() {
+        List<Library.Track> out = new ArrayList<Library.Track>();
+        List<String> keys = new ArrayList<String>(lib.favs);
+        for (int i = keys.size() - 1; i >= 0; i--) {
+            String u = keys.get(i);
+            Library.Track t = lib.byUri(u);
+            if (t == null) {
+                for (Library.Track s : samples) {
+                    if (s.uri != null && s.uri.equals(u)) { t = s; break; }
+                }
+            }
+            if (t != null) out.add(t);
+        }
+        return out;
+    }
+
+    /** 一个列表里的曲目。虚拟列表每次现取，导入列表取缓存 */
+    private List<Library.Track> tracksOf(Object src) {
+        List<Library.Track> out = new ArrayList<Library.Track>();
+        if (src == null || SAMP_KEY.equals(src)) {
+            out.addAll(samples);
+        } else if (FAV_KEY.equals(src)) {
+            out.addAll(favList());
+        } else if (HIST_KEY.equals(src)) {
+            out.addAll(Library.history(this));
+        } else if (src instanceof Library.Source) {
+            out.addAll(((Library.Source) src).tracks);
+        } else if (src instanceof String) {
+            Library.Source s = lib.find((String) src);
+            if (s != null) out.addAll(s.tracks);
+        }
+        return out;
+    }
+
+    private void openSource(String key) {
+        openKey = key;
+        render();
+        scrollTop();
+    }
+
+    private void closeSource() {
+        openKey = null;
+        render();
+        scrollTop();
+    }
+
+    private void scrollTop() {
+        try {
+            ((ScrollView) listBox.getParent()).scrollTo(0, 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 曲目页：一条返回、一行工具（排序 / 模式 / 全部播放）、然后是曲目 */
+    private void renderTracks() {
+        List<Library.Track> raw;
+        String title;
+        if (FAV_KEY.equals(openKey)) {
+            raw = favList();
+            title = T.s("fav");
+        } else if (HIST_KEY.equals(openKey)) {
+            raw = Library.history(this);
+            title = T.s("history");
+        } else if (SAMP_KEY.equals(openKey)) {
+            raw = samples;
+            title = T.s("src_samples");
+        } else {
+            Library.Source s = lib.find(openKey);
+            raw = s == null ? new ArrayList<Library.Track>() : s.tracks;
+            title = s == null ? "" : s.name;
+            if (s != null && s.stale) note(T.s("stale_tree"));
+        }
+
+        // 历史按播放顺序、样本按设计好的顺序，都不跟着排序走
+        boolean sortable = !HIST_KEY.equals(openKey) && !SAMP_KEY.equals(openKey);
+        view.clear();
+        view.addAll(sortable ? lib.sorted(raw) : raw);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(0, dp(4), 0, dp(6));
+        // 用 TextView 不用 Button：MIUI 上 Button 会在左侧留一道一像素的
+        // 背景边，浅底上看就是一条莫名其妙的竖线
+        TextView back = new TextView(this);
+        back.setText("‹ " + T.s("back"));
+        back.setTextColor(Theme.ACC);
+        back.setTextSize(13);
+        back.setPadding(dp(2), dp(7), dp(12), dp(7));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closeSource();
+            }
+        });
+        top.addView(back);
+
+        TextView tt = new TextView(this);
+        tt.setText(title);
+        tt.setTextColor(Theme.TXT);
+        tt.setTextSize(15);
+        tt.setSingleLine(true);
+        tt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tt.setPadding(dp(6), 0, 0, 0);
+        top.addView(tt, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        listBox.addView(top);
+
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setPadding(0, 0, 0, dp(8));
+
+        TextView sortB = flat(T.s("sort") + "：" + Library.sortName(lib.sort), Theme.SUB, 11);
+        sortB.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSortSheet();
+            }
+        });
+        tools.addView(sortB, weight());
+
+        final PlayerService ps = PlayerService.I;
+        int md = ps == null ? modeFromPref() : ps.mode();
+        TextView modeB = flat(modeLabel(md), Theme.SUB, 11);
+        modeB.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showModeSheet();
+            }
+        });
+        tools.addView(modeB, weight());
+
+        TextView playAll = flat("▶ " + T.s("all_play"), Theme.ACC, 11);
+        playAll.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!view.isEmpty()) startTrack(view.get(0));
+            }
+        });
+        tools.addView(playAll, weight());
+        listBox.addView(tools);
+
+        if (view.isEmpty()) {
+            if ("files".equals(openKey)) {
+                // 「单曲」空了就给个直接导入的按钮，不然用户只能退回去找
+                note(T.s("empty_m"));
+                Button b = flat(T.s("import_file"), Theme.ACC, 12);
+                b.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickFiles();
+                    }
+                });
+                listBox.addView(b);
+            } else {
+                note(T.s(FAV_KEY.equals(openKey) ? "empty_fav"
+                        : HIST_KEY.equals(openKey) ? "empty_hist" : "empty_m"));
+            }
+            return;
+        }
+        for (Library.Track t : view) listBox.addView(row(t));
+
+        if (HIST_KEY.equals(openKey)) {
+            Button cl = flat(T.s("clear_hist"), Theme.DIM, 11);
+            cl.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmClearHist();
+                }
+            });
+            listBox.addView(cl);
+        }
+    }
+
+    // ---------------------------------------------------------------- 模式与排序
+
+    private int modeFromPref() {
+        return getSharedPreferences("yeche", MODE_PRIVATE)
+                .getInt("mode", PlayerService.M_LIST);
+    }
+
+    private String modeLabel(int m) {
+        if (m == PlayerService.M_ONE) return T.s("mode_one");
+        if (m == PlayerService.M_ORDER) return T.s("mode_order");
+        if (m == PlayerService.M_SHUFFLE) return T.s("mode_shuffle");
+        return T.s("mode_list");
+    }
+
+    private void setMode(int m) {
+        getSharedPreferences("yeche", MODE_PRIVATE).edit()
+                .putInt("mode", m).apply();
+        if (modeBtn != null) modeBtn.setText(modeLabel(m));
+        PlayerService s = PlayerService.I;
+        if (s != null) s.setMode(m);
+        toast(modeLabel(m));
+        render();
+    }
+
+    private void showModeSheet() {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("mode")));
+        int cur = PlayerService.I == null ? modeFromPref() : PlayerService.I.mode();
+        String[] ks = {"mode_one", "mode_list", "mode_order", "mode_shuffle"};
+        for (int i = 0; i < ks.length; i++) {
+            final int m = i;
+            card.addView(mrow(T.s(ks[i]) + (cur == i ? "　✓" : ""), cur == i,
+                    new Runnable() {
+                        public void run() {
+                            close();
+                            setMode(m);
+                        }
+                    }));
+        }
+        sheet(card, false);
+    }
+
+    private void showSortSheet() {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("sort")));
+        int[] modes = {Library.SORT_NAME, Library.SORT_MTIME, Library.SORT_SIZE,
+                Library.SORT_DUR, Library.SORT_ADD};
+        for (int i = 0; i < modes.length; i++) {
+            final int m = modes[i];
+            card.addView(mrow(Library.sortName(m) + (lib.sort == m ? "　✓" : ""),
+                    lib.sort == m, new Runnable() {
+                        public void run() {
+                            lib.sort = m;
+                            lib.save();
+                            close();
+                            render();
+                        }
+                    }));
+        }
+        sheet(card, false);
+    }
+
+    private void showSrcMenu(final Library.Source s) {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(s.name));
+        card.addView(mrow(T.s("rename"), false, new Runnable() {
+            public void run() {
+                renameSource(s);
+            }
+        }));
+        card.addView(mrow(T.s("rescan"), false, new Runnable() {
+            public void run() {
+                close();
+                rescanAll();
+            }
+        }));
+        card.addView(mrow(T.s("remove"), true, new Runnable() {
+            public void run() {
+                confirmRemove(s);
+            }
+        }));
+        sheet(card, false);
+    }
+
+    private void renameSource(final Library.Source s) {
+        close();
+        final android.widget.EditText ed = new android.widget.EditText(this);
+        ed.setText(s.name);
+        try { ed.setSelection(s.name.length()); } catch (Throwable ignored) {}
+        ed.setPadding(dp(20), dp(10), dp(20), dp(10));
+        new AlertDialog.Builder(this)
+                .setTitle(T.s("rename_q"))
+                .setView(ed)
+                .setPositiveButton(T.s("ok"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        String n = ed.getText().toString().trim();
+                        if (n.length() > 0) s.name = n;
+                        lib.save();
+                        render();
+                    }
+                })
+                .setNegativeButton(T.s("cancel"), null)
+                .show();
+    }
+
+    private void confirmRemove(final Library.Source s) {
+        close();
+        new AlertDialog.Builder(this)
+                .setTitle(T.s("remove"))
+                .setMessage(T.s("remove_q"))
+                .setPositiveButton(T.s("remove"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        lib.remove(s);
+                        lib.save();
+                        render();
+                    }
+                })
+                .setNegativeButton(T.s("cancel"), null)
+                .show();
+    }
+
+    private void showTrackMenu(final Library.Track t) {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(t.name));
+        boolean fav = lib.isFav(t.uri);
+        card.addView(mrow(T.s(fav ? "del_from_fav" : "add_to_fav"), !fav,
+                new Runnable() {
+                    public void run() {
+                        lib.toggleFav(t.uri);
+                        lib.save();
+                        close();
+                        render();
+                    }
+                }));
+        boolean inList = t.key != null && !"samples".equals(t.key) && !"hist".equals(t.key);
+        if (inList) {
+            card.addView(mrow(T.s("remove"), false, new Runnable() {
+                public void run() {
+                    Library.Source s = lib.find(t.key);
+                    if (s != null) lib.removeTrack(s, t);
+                    lib.save();
+                    close();
+                    render();
+                }
+            }));
+        }
+        card.addView(mrow(T.s("cancel"), false, new Runnable() {
+            public void run() {
+                close();
+            }
+        }));
+        sheet(card, false);
+    }
+
+    private void confirmClearHist() {
+        new AlertDialog.Builder(this)
+                .setTitle(T.s("clear_hist"))
+                .setMessage(T.s("clear_q"))
+                .setPositiveButton(T.s("ok"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        Library.clearHistory(MainActivity.this);
+                        closeSource();
+                    }
+                })
+                .setNegativeButton(T.s("cancel"), null)
+                .show();
     }
 
     private void addFooter() {
@@ -656,18 +1109,25 @@ public class MainActivity extends Activity {
         listBox.addView(h);
     }
 
-    private View row(final Track tr) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.VERTICAL);
-        r.setBackgroundColor(Theme.CARD);
-        r.setPadding(dp(14), dp(11), dp(14), dp(11));
+    private View row(final Library.Track tr) {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.HORIZONTAL);
+        outer.setGravity(Gravity.CENTER_VERTICAL);
+        outer.setBackgroundColor(Theme.CARD);
+        outer.setPadding(dp(14), dp(11), dp(8), dp(11));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(6);
-        r.setLayoutParams(lp);
+        outer.setLayoutParams(lp);
 
-        boolean cur = PlayerService.I != null && tr.name != null
-                && tr.name.equals(PlayerService.I.currentTitle());
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.VERTICAL);
+        outer.addView(r, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 按 uri 比，不按标题比：两个文件夹里各有一条「未命名」是常事
+        boolean cur = PlayerService.I != null && tr.uri != null
+                && tr.uri.equals(PlayerService.I.currentUri());
 
         TextView name = new TextView(this);
         name.setText(tr.name);
@@ -690,7 +1150,7 @@ public class MainActivity extends Activity {
 
         TextView meta = new TextView(this);
         String mt = tr.sec > 0 ? human(tr.sec) : "…";
-        int nm = marksOf(tr.uri == null ? null : tr.uri.toString()).size();
+        int nm = marksOf(tr.uri).size();
         if (nm > 0) mt = mt + "  ·  ★ " + nm;
         meta.setText(mt);
         meta.setTextColor(Theme.DIM);
@@ -698,13 +1158,39 @@ public class MainActivity extends Activity {
         meta.setPadding(0, dp(5), 0, 0);
         r.addView(meta);
 
-        r.setOnClickListener(new View.OnClickListener() {
+        // 收藏是「整条留着」，跟播放条上那个「记下这一分钟」的标记不是一回事
+        final TextView star = new TextView(this);
+        star.setText(lib.isFav(tr.uri) ? "★" : "☆");
+        star.setTextColor(lib.isFav(tr.uri) ? Theme.ACC : Theme.DIM);
+        star.setTextSize(17);
+        star.setGravity(Gravity.CENTER);
+        star.setPadding(dp(10), dp(6), dp(6), dp(6));
+        star.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                lib.toggleFav(tr.uri);
+                lib.save();
+                star.setText(lib.isFav(tr.uri) ? "★" : "☆");
+                star.setTextColor(lib.isFav(tr.uri) ? Theme.ACC : Theme.DIM);
+                toast(T.s(lib.isFav(tr.uri) ? "fav_add" : "fav_del"));
+            }
+        });
+        outer.addView(star);
+
+        outer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startTrack(tr);
             }
         });
-        return r;
+        outer.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showTrackMenu(tr);
+                return true;
+            }
+        });
+        return outer;
     }
 
     // ---------------------------------------------------------------- 设置菜单
@@ -1483,13 +1969,13 @@ public class MainActivity extends Activity {
                 if (p.length < 4) continue;
                 File f = new File(dir, p[3]);
                 if (!f.exists()) continue;
-                Track t = new Track();
-                t.cat = p[0];
+                Library.Track t = new Library.Track();
+                t.key = "samples";
                 t.name = pick(p, 4, 0, en);
                 t.desc = pick(p, 5, 1, en);
                 try { t.sec = Integer.parseInt(p[2].trim()); } catch (Exception e) { t.sec = 0; }
                 t.size = f.length();
-                t.uri = Uri.fromFile(f);
+                t.uri = Uri.fromFile(f).toString();
                 samples.add(t);
             }
         } catch (Throwable ignored) {
@@ -1517,80 +2003,205 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 单文件导入，可多选。
+     *
+     * type 只写 audio 通配，有的机型会把 .m4b、.opus 灰掉，所以放开成任意
+     * 类型，再用 EXTRA_MIME_TYPES 提示；真是不是音频，进来之后按扩展名筛。
+     */
+    private void pickFiles() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "audio/*", "video/mp4", "application/octet-stream"});
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, REQ_FILES);
+        } catch (Throwable e) {
+            toast(T.s("nopicker"));
+        }
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_DIR || res != RESULT_OK || data == null || data.getData() == null) return;
-        Uri tree = data.getData();
+        if (res != RESULT_OK || data == null) return;
+        if (req == REQ_DIR) {
+            Uri tree = data.getData();
+            if (tree == null) return;
+            try {
+                getContentResolver().takePersistableUriPermission(tree,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {
+            }
+            lib.addTree(tree.toString(), treeName(tree));
+            lib.save();
+            if (tab != 1) {
+                tab = 1;
+                paintTabs();
+            }
+            rescanAll();
+        } else if (req == REQ_FILES) {
+            takeFiles(data);
+        }
+    }
+
+    /** 文件夹显示名。有的 DocumentProvider 不给根目录的名字，退回去用路径末段 */
+    private String treeName(Uri tree) {
+        Cursor c = null;
         try {
-            getContentResolver().takePersistableUriPermission(tree,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree,
+                    DocumentsContract.getTreeDocumentId(tree));
+            c = getContentResolver().query(doc, new String[]{
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && n.length() > 0) return n;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        try {
+            String id = DocumentsContract.getTreeDocumentId(tree);
+            int i = id.indexOf(':');
+            String path = i >= 0 ? id.substring(i + 1) : id;
+            int j = path.lastIndexOf('/');
+            String nm = j >= 0 ? path.substring(j + 1) : path;
+            if (nm != null && nm.length() > 0) return nm;
         } catch (Throwable ignored) {
         }
-        trees.add(tree.toString());
-        saveTreeList();
-        if (tab != 1) {
-            tab = 1;
-            paintTabs();
-        }
-        rescanTrees();
+        return T.s("lists");
     }
 
-    private void loadTreeList() {
-        SharedPreferences sp = getSharedPreferences("yeche", MODE_PRIVATE);
-        String all = sp.getString("trees", "");
-        trees.clear();
-        for (String s : all.split("\n")) {
-            if (s.trim().length() > 0) trees.add(s.trim());
+    /** 多选结果：ClipData 里可能有十几条，一条一条拿到授权再加进「单曲」 */
+    private void takeFiles(Intent data) {
+        final List<Uri> picked = new ArrayList<Uri>();
+        final List<String> names = new ArrayList<String>();
+        try {
+            android.content.ClipData cd = data.getClipData();
+            if (cd != null) {
+                for (int i = 0; i < cd.getItemCount(); i++) {
+                    picked.add(cd.getItemAt(i).getUri());
+                }
+            } else if (data.getData() != null) {
+                picked.add(data.getData());
+            }
+        } catch (Throwable ignored) {
         }
-    }
-
-    private void saveTreeList() {
-        StringBuilder sb = new StringBuilder();
-        for (String s : trees) sb.append(s).append('\n');
-        getSharedPreferences("yeche", MODE_PRIVATE).edit()
-                .putString("trees", sb.toString()).apply();
-    }
-
-    private void rescanTrees() {
-        if (trees.isEmpty()) {
-            mine.clear();
-            staleTrees.clear();
-            hitCap = false;
-            render();
-            return;
+        if (picked.isEmpty()) return;
+        for (Uri u : picked) {
+            try {
+                getContentResolver().takePersistableUriPermission(u,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {
+            }
+            names.add(displayName(u));
         }
-        scanning = true;
-        final List<String> list = new ArrayList<String>(trees);
+        final List<String> nm = names;
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<Track> out = new ArrayList<Track>();
-                final List<String> bad = new ArrayList<String>();
-                hitCap = false;
-                for (String s : list) {
-                    try {
-                        Uri tree = Uri.parse(s);
-                        // 读不动就记下来：多半是系统把授权收回了。不说的话，
-                        // 用户只会看到「我的录音突然空了」，以为文件被删了。
-                        if (!walk(tree, DocumentsContract.getTreeDocumentId(tree), out, 0)) {
-                            bad.add(s);
-                        }
-                    } catch (Throwable ignored) {
-                        bad.add(s);
-                    }
+                // 先在后台把时长读好，回到界面线程再一次性加进去：
+                // 边加边重绘会让列表闪，也可能读到半截
+                final List<Library.Track> add = new ArrayList<Library.Track>();
+                for (int i = 0; i < picked.size(); i++) {
+                    Uri u = picked.get(i);
+                    String name = nm.get(i);
+                    if (!Library.isAudio(name, null)) continue;
+                    add.add(lib.one(MainActivity.this, u, name));
                 }
-                for (Track t : out) t.sec = readDuration(t.uri);
-                final boolean cap = hitCap;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        mine.clear();
-                        mine.addAll(out);
-                        staleTrees.clear();
-                        staleTrees.addAll(bad);
-                        hitCap = cap;
-                        scanning = false;
+                        Library.Source fs = lib.filesSource();
+                        int n = 0;
+                        for (Library.Track t : add) {
+                            boolean dup = false;
+                            for (Library.Track old : fs.tracks) {
+                                if (old.uri.equals(t.uri)) { dup = true; break; }
+                            }
+                            if (!dup) { fs.tracks.add(t); n++; }
+                        }
+                        lib.save();
+                        if (tab != 1) {
+                            tab = 1;
+                            paintTabs();
+                        }
+                        render();
+                        toast(n > 0 ? T.f("added_n", n) : T.s("no_audio"));
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String displayName(Uri u) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(u, new String[]{
+                    android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && n.length() > 0) return n;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return u.getLastPathSegment();
+    }
+
+    /**
+     * 1.5 及以前只把选过的文件夹存成一个字符串集合，界面把里面的曲目
+     * 摊成一锅。升级后要变成一个个独立列表，否则老用户打开会看到
+     * 「我的录音」空了，以为文件被删。
+     */
+    private void migrateOldTrees() {
+        if (!lib.sources.isEmpty()) return;
+        SharedPreferences sp = getSharedPreferences("yeche", MODE_PRIVATE);
+        String all = sp.getString("trees", "");
+        if (all == null || all.trim().length() == 0) return;
+        for (String line : all.split("\n")) {
+            String s = line.trim();
+            if (s.length() == 0) continue;
+            try {
+                lib.addTree(s, treeName(Uri.parse(s)));
+            } catch (Throwable ignored) {
+            }
+        }
+        lib.save();
+        sp.edit().remove("trees").apply();
+    }
+
+    /**
+     * 重扫所有文件夹。散装单曲不重扫：它们本来就没有目录可扫，
+     * 文件被用户删了也只是打不开，不该悄悄从列表里消失。
+     */
+    private void rescanAll() {
+        if (lib.sources.isEmpty()) {
+            render();
+            return;
+        }
+        final List<Library.Source> todo = new ArrayList<Library.Source>();
+        for (Library.Source s : lib.sources) {
+            if (s.kind == Library.K_TREE) todo.add(s);
+        }
+        if (todo.isEmpty()) {
+            render();
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (Library.Source s : todo) lib.scan(MainActivity.this, s);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        lib.save();
                         render();
                     }
                 });
@@ -1603,24 +2214,22 @@ public class MainActivity extends Activity {
      *
      * 只给调试与截图用（`am start -e imp /sdcard/xxx`）：有些机型把 adb 的
      * 模拟点击封掉了，选择器点不动，用它把列表铺出来看渲染结果。
-     * 正常使用仍然走 walk() 那条 SAF 路径，权限留在系统那边。
      */
     private void scanPath(final String dir) {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<Track> out = new ArrayList<Track>();
-                hitCap = false;
+                final List<Library.Track> out = new ArrayList<Library.Track>();
                 walkFile(new File(dir), out, 0);
-                final boolean cap = hitCap;
-                for (Track t : out) t.sec = readDuration(t.uri);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        mine.clear();
-                        mine.addAll(out);
-                        hitCap = cap;
+                        Library.Source fs = lib.filesSource();
+                        fs.tracks.clear();
+                        fs.tracks.addAll(out);
+                        lib.save();
                         tab = 1;
+                        openKey = "files";
                         paintTabs();
                         render();
                     }
@@ -1629,14 +2238,10 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private boolean walkFile(File d, List<Track> out, int depth) {
-        if (d == null || depth > 6) return true;
-        if (out.size() >= 500) {
-            hitCap = true;
-            return true;
-        }
+    private void walkFile(File d, List<Library.Track> out, int depth) {
+        if (d == null || depth > 6) return;
         File[] fs = d.listFiles();
-        if (fs == null) return false;
+        if (fs == null) return;
         Arrays.sort(fs);
         for (File f : fs) {
             if (f.isDirectory()) {
@@ -1644,108 +2249,26 @@ public class MainActivity extends Activity {
                 continue;
             }
             String name = f.getName();
-            if (!isAudio(name, null)) continue;
-            Track t = new Track();
-            t.uri = Uri.fromFile(f);
-            t.name = cleanName(name);
+            if (!Library.isAudio(name, null)) continue;
+            Library.Track t = new Library.Track();
+            t.key = "files";
+            t.uri = Uri.fromFile(f).toString();
+            t.name = Library.cleanName(name);
             t.size = f.length();
+            t.mtime = f.lastModified();
+            t.added = System.currentTimeMillis();
             Rail.R rr = Rail.parse(name);
             if (rr != null) {
                 t.name = rr.title;
                 t.desc = rr.sub;
             }
+            t.sec = Library.readDuration(this, t.uri);
             out.add(t);
-            if (out.size() >= 500) {
-                hitCap = true;
-                break;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * 返回 false 只代表「这个目录读不动」，不代表这里没有音频。
-     * 两者要分开：权限失效可以说清楚，空文件夹不该报警。
-     */
-    private boolean walk(Uri tree, String docId, List<Track> out, int depth) {
-        if (depth > 6) return true;
-        if (out.size() >= 500) {
-            hitCap = true;
-            return true;
-        }
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
-        Cursor c = null;
-        try {
-            c = getContentResolver().query(children, new String[]{
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE,
-            }, null, null, null);
-            if (c == null) return false;
-            while (c.moveToNext()) {
-                String cid = c.getString(0);
-                String name = c.getString(1);
-                String mime = c.getString(2);
-                long size = c.getLong(3);
-                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    walk(tree, cid, out, depth + 1);
-                    continue;
-                }
-                if (!isAudio(name, mime)) continue;
-                Track t = new Track();
-                t.uri = DocumentsContract.buildDocumentUriUsingTree(tree, cid);
-                t.name = cleanName(name);
-                t.size = size;
-                // 文件名里有车次和起讫就整理成「G3073 · 上海虹桥—广州东」，
-                // 少一个字都不动，见 Rail.java
-                Rail.R rr = Rail.parse(name);
-                if (rr != null) {
-                    t.name = rr.title;
-                    t.desc = rr.sub;
-                }
-                out.add(t);
-                if (out.size() >= 500) {
-                    hitCap = true;
-                    break;
-                }
-            }
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            if (c != null) c.close();
-        }
-        return true;
-    }
-
-    private boolean isAudio(String name, String mime) {
-        if (mime != null && mime.startsWith("audio/")) return true;
-        if (name == null) return false;
-        String n = name.toLowerCase();
-        return n.endsWith(".mp3") || n.endsWith(".m4a") || n.endsWith(".aac")
-                || n.endsWith(".ogg") || n.endsWith(".oga") || n.endsWith(".opus")
-                || n.endsWith(".flac") || n.endsWith(".wav") || n.endsWith(".wma");
-    }
-
-    private int readDuration(Uri u) {
-        MediaMetadataRetriever mm = new MediaMetadataRetriever();
-        try {
-            mm.setDataSource(this, u);
-            String d = mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            return d == null ? 0 : (int) (Long.parseLong(d) / 1000);
-        } catch (Throwable e) {
-            return 0;
-        } finally {
-            try { mm.release(); } catch (Throwable ignored) {}
         }
     }
 
-    private String cleanName(String n) {
-        if (n == null) return "未命名";
-        int i = n.lastIndexOf('.');
-        if (i > 0) n = n.substring(0, i);
-        return n.replace('_', ' ').trim();
-    }
+    // 目录遍历、时长读取、扩展名判断都在 Library.java：
+    // 曲库要按列表分别存，扫描逻辑跟着一起搬过去了。
 
     // ---------------------------------------------------------------- 标记
 
@@ -1865,23 +2388,24 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- 播放
 
     /** 把当前页的整个清单交给服务：上一段/下一段就在这清单里走 */
-    private void startTrack(Track tr) {
+    private void startTrack(Library.Track tr) {
         askNotify();
-        List<Track> src = (tab == 0) ? samples : mine;
+        List<Library.Track> src = new ArrayList<Library.Track>(view);
         if (src.isEmpty()) src = samples;
         ArrayList<String> us = new ArrayList<String>();
         ArrayList<String> ts = new ArrayList<String>();
         int at = 0;
         for (int i = 0; i < src.size(); i++) {
-            Track t = src.get(i);
-            us.add(t.uri.toString());
+            Library.Track t = src.get(i);
+            us.add(t.uri);
             ts.add(t.name);
-            if (t == tr) at = i;
+            if (t.uri != null && t.uri.equals(tr.uri)) at = i;
         }
         Intent si = new Intent(this, PlayerService.class);
         si.putStringArrayListExtra("uris", us);
         si.putStringArrayListExtra("titles", ts);
         si.putExtra("index", at);
+        si.putExtra("mode", modeFromPref());
         // 服务是这一行之后才起来的，所以定时不能在界面里直接调 —— 随意图带过去
         if (wantSleep > 0) {
             si.putExtra("sleep", wantSleep);
@@ -1892,7 +2416,7 @@ public class MainActivity extends Activity {
 
         showBar(true);
         barTitle.setText(tr.name);
-        barTime.setText((tr.sec > 0 ? human(tr.sec) : "") + "  ·  " + T.s("loop"));
+        barTime.setText((tr.sec > 0 ? human(tr.sec) : "") + "  ·  " + modeLabel(modeFromPref()));
         ui.removeCallbacks(tickRun);
         ui.postDelayed(tickRun, 400);
         ui.postDelayed(new Runnable() {
@@ -1943,7 +2467,12 @@ public class MainActivity extends Activity {
         showBar(true);
         barTitle.setText(title);
         int pos = s.position(), dur = s.duration();
-        barTime.setText(mmss(pos) + " / " + mmss(dur) + (s.isLooping() ? "  ·  " + T.s("loop") : ""));
+        // 模式名交给右边那枚按钮显示，这里只放时间，省得一行里说两遍
+        barTime.setText(mmss(pos) + " / " + mmss(dur));
+        if (modeBtn != null) {
+            modeBtn.setText(modeLabel(s.mode()));
+            modeBtn.setTextColor(Theme.SUB);
+        }
         playBtn.setText(T.s(s.isPlayingNow() ? "pause" : "play"));
         int left = s.sleepLeft();
         // mmss 收的是毫秒，sleepLeft 给的是秒，别直接塞进去（会显示成 0:00）
@@ -1979,6 +2508,11 @@ public class MainActivity extends Activity {
         // 钟开着的时候，返回是「出钟」，不是「退出软件」
         if (inDock) {
             stopDock();
+            return;
+        }
+        // 在某个列表里，返回先回到总览，再按一次才退出
+        if (openKey != null && tab == 1) {
+            closeSource();
             return;
         }
         super.onBackPressed();

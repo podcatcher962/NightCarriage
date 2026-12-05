@@ -23,6 +23,14 @@ public class T {
             "mark_none", "stale_tree", "reselect", "truncated",
             "battery", "battery_on", "battery_off", "flip", "dock",
             "dock_hint", "on", "off",
+            "mode_one", "mode_list", "mode_order", "mode_shuffle",
+            "sort", "sort_name", "sort_time", "sort_size", "sort_dur", "sort_add",
+            "lists", "fav", "history", "all_play", "import_file", "import_files",
+            "cnt", "back", "rescan", "rename", "remove", "remove_q", "rename_q",
+            "fav_add", "fav_del", "clear_hist", "clear_q", "empty_fav", "empty_hist",
+            "src_files", "src_samples", "added_n", "no_audio", "pick_fail",
+            "src_tracks", "playing_now", "add_to_fav", "del_from_fav", "more",
+            "mode",
     };
 
     private static final String[] ZH = {
@@ -66,6 +74,20 @@ public class T {
             "轻触任意处退出",
             "开",
             "关",
+            "单曲循环", "列表循环", "顺序播放", "随机播放",
+            "排序", "名称", "修改时间", "文件大小", "时长", "导入顺序",
+            "列表", "收藏", "最近播放", "全部播放", "导入文件", "导入文件夹",
+            "%1$d 首", "返回", "重新扫描", "重命名", "移出列表",
+            "把这个列表从「我的」里去掉？文件本身不会被删。",
+            "给这个列表起个名字",
+            "已收藏", "已取消收藏", "清空最近播放",
+            "清空最近播放？只是不显示，文件不受影响。",
+            "还没有收藏。在曲目上长按，就能收进来。",
+            "还没有播放记录。",
+            "单曲", "内置样本", "已加入 %1$d 首", "选中的东西里没有能放的音频",
+            "没能读到选中的文件",
+            "共 %1$d 首 · %2$s", "正在播放", "收藏", "取消收藏", "更多",
+            "播放模式",
     };
 
     private static final String[] EN = {
@@ -115,6 +137,22 @@ public class T {
             "Tap anywhere to exit",
             "On",
             "Off",
+            "Repeat one", "Repeat all", "Play in order", "Shuffle",
+            "Sort", "Name", "Date modified", "File size", "Duration", "Import order",
+            "Lists", "Favourites", "Recently played", "Play all", "Import files",
+            "Import folder",
+            "%1$d tracks", "Back", "Rescan", "Rename", "Remove from list",
+            "Remove this list from My audio? The files themselves are not deleted.",
+            "Name this list",
+            "Added to favourites", "Removed from favourites", "Clear history",
+            "Clear the list of recently played? Files are not affected.",
+            "No favourites yet. Long-press a track to add one.",
+            "Nothing played yet.",
+            "Singles", "Built-in samples", "Added %1$d tracks",
+            "Nothing playable in what you picked",
+            "Couldn't read the files you picked",
+            "%1$d tracks · %2$s", "Now playing", "Favourite", "Unfavourite", "More",
+            "Play mode",
     };
 
     public static String s(String k) {

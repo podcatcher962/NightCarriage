@@ -57,7 +57,8 @@ STAGE = os.path.join(tempfile.gettempdir(), "nightcarriage_build")
 # matches everything in a dex, which makes the self-check worthless.
 CLASSES = ("cn/lanlan/yeche/MainActivity", "cn/lanlan/yeche/PlayerService",
            "cn/lanlan/yeche/Theme", "cn/lanlan/yeche/Txt", "cn/lanlan/yeche/T",
-           "cn/lanlan/yeche/Update", "cn/lanlan/yeche/Rail")
+           "cn/lanlan/yeche/Update", "cn/lanlan/yeche/Rail",
+           "cn/lanlan/yeche/Library")
 
 
 def tool(name):

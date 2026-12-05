@@ -27,8 +27,22 @@ point it at.
   [samples/CREDITS.md](samples/CREDITS.md) for all 48 sources, one line each). Sleeper car, rainy
   platform, summer window, stove and piano, rain on the roof, café, water and wind, metro, thunder,
   bus, station hall, mall, nocturne, strings, music box, piano with rain.
-- **Import your own.** Pick a folder (or several) with long recordings in it — trains, metro rides,
-  audiobooks, anything. They go on their own tab, kept apart from the samples.
+- **Import your own — one folder, one list.** Pick a folder with long recordings in it — trains,
+  metro rides, audiobooks, anything — and it becomes a card under My audio showing how many tracks
+  and how long. Import a second folder and it gets its own card; the two never mix. Long-press a
+  card to rename it, rescan it, or take it out (the files stay where they are). One or two loose
+  tracks go in through "Import files", which takes multiple selections and collects them as Singles.
+- **Four play modes.** Repeat one / repeat all / play in order / shuffle, switched from the player
+  bar and remembered. Play-in-order stops at the last track instead of wrapping round; shuffle never
+  plays the same track twice in a row.
+- **Favourites and recently played.** The star on the right saves the whole track — a different
+  thing from the ☆ on the player bar, which marks a moment. Anything played shows up under Recently
+  played, up to a hundred entries, with no duplicates.
+- **Sorting.** Name / date modified / file size / duration / import order, switched at the top of a
+  list.
+
+    ![One folder, one list](docs/shot-lists.png)
+
 - **Train numbers in the file name are tidied up.** `G0001雾川-银屿2026年1月霜银高铁.mp3`
   shows up as two lines: `G0001 · 雾川—银屿` and `2026年1月 · 霜银高铁`.
   It picks out the train number, the two stations, the month and a plus-separated route list.
@@ -70,21 +84,25 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.5.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.6.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,792,567 B (89.4 MiB), versionCode 10500, minSdk 23 |
+| APK | 93,804,855 B (89.5 MiB), versionCode 10600, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
-| Fade-out | mean level over the last 20 s: −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent |
+| List grouping | the three folders already on the device became 4 / 31 / 3 track cards after the upgrade, 38 in total, same as before |
+| Play modes | repeat all: first track jumped to its end, moved on to the second; repeat one: came back to 0:02 of the same track; play in order: the last track ended and stayed stopped; shuffle: jumped to a non-adjacent track |
+| Favourites | tapping the star turned ☆ into ★ and a Favourites card appeared reading "1 track · 20 min" |
+| Recently played | three tracks in a row showed three entries; replaying one did not add a duplicate |
 | Resume | played to 2:20, process killed with `force-stop`, reopened at 3:24 and kept playing |
 | Media session | `dumpsys media_session` reports the media button session as `cn.lanlan.yeche/yeche`; the shade shows the system media card with prev / pause / next |
 | Stop after track | jumped to 1:58:30, set the option, went to PAUSED at 1:59:59 instead of looping |
 | Marks | dropped at 5:23, star turned solid; still matched at 5:28 (±8 s window) |
 
-The fade was measured by recording the device's own audio output with `scrcpy
---audio-source=output` and running `volumedetect` over it in five-second slices, not by ear.
+The fade curve is carried over from 1.5.0: recorded with `scrcpy --audio-source=output` and measured
+with `volumedetect` in five-second slices — −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent over
+the last twenty seconds, not by ear.
 
 ## Install
 

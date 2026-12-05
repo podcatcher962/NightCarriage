@@ -54,9 +54,15 @@ public class PlayerService extends Service {
     private static final String CH = "play";
     private static final int NID = 1;
 
+    /** 播放模式。单曲循环是老版本唯一的行为，现在只是其中一种 */
+    public static final int M_ONE = 0;
+    public static final int M_LIST = 1;
+    public static final int M_ORDER = 2;
+    public static final int M_SHUFFLE = 3;
+
     private MediaPlayer mp;
     private String curTitle = "";
-    private boolean looping = true;
+    private int mode = M_LIST;
     private boolean playing = false;
     private PowerManager.WakeLock wl;
     private SharedPreferences sp;
@@ -301,6 +307,7 @@ public class PlayerService extends Service {
         am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         flipOn = sp.getBoolean("flip", true);
+        mode = sp.getInt("mode", M_LIST);
         makeChannel();
         mkSession();
         regNoisy();
@@ -340,6 +347,17 @@ public class PlayerService extends Service {
             } else if ("stoptrack".equals(cmd)) {
                 // 自测用：不必等二十分钟，配合下面的 seek 就能验「播完就停」
                 setSleepStopTrack();
+            } else if ("mode".equals(cmd)) {
+                setMode(it.getIntExtra("mode", M_LIST));
+            }
+
+            // 界面换了模式后点某一首：模式要跟着这次播放走，不然得等下一次
+            if (it.hasExtra("mode")) {
+                int m = it.getIntExtra("mode", mode);
+                if (m >= M_ONE && m <= M_SHUFFLE) {
+                    mode = m;
+                    if (sp != null) sp.edit().putInt("mode", m).apply();
+                }
             }
 
             // 自测用：直接跳到一个位置，验证淡出和结尾停止
@@ -402,7 +420,9 @@ public class PlayerService extends Service {
                     .build());
             mp.setDataSource(this, Uri.parse(u));
             // 设了「这段播完就停」就别循环，否则 onCompletion 永远不会来
-            mp.setLooping(looping && !stopAfter);
+            // 单曲循环才交给 MediaPlayer 自己转；别的模式要等 onCompletion
+            // 来决定下一条是谁，交给它循环就永远不会回调
+            mp.setLooping(mode == M_ONE && !stopAfter);
             mp.prepare();
             mp.setVolume(1f, 1f);   // 上一条可能正淡出到一半，别让新的一条跟着小
             int at = resumeAt(u);
@@ -411,6 +431,8 @@ public class PlayerService extends Service {
             curTitle = title;
             playing = true;
             if (wl != null) wl.acquire(12L * 3600 * 1000);
+            // duration() 给的是毫秒，历史里存秒，别混着记
+            Library.pushHistory(this, u, title, duration() / 1000);
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer m) {
@@ -422,7 +444,29 @@ public class PlayerService extends Service {
                         push();
                         return;
                     }
-                    if (!looping) {
+                    if (mode == M_ONE) {
+                        // 正常情况下 setLooping 已经接管，走不到这里；
+                        // 万一机型不认，至少别静悄悄停掉
+                        try { m.seekTo(0); m.start(); } catch (Throwable ignored) {}
+                        return;
+                    }
+                    if (mode == M_ORDER) {
+                        if (idx + 1 < uris.size()) {
+                            playAt(idx + 1);
+                        } else {
+                            playing = false;
+                            savePos();
+                            push();
+                        }
+                        return;
+                    }
+                    if (mode == M_SHUFFLE && uris.size() > 1) {
+                        playAt(randOther());
+                        return;
+                    }
+                    if (uris.size() > 1) {
+                        playAt((idx + 1) % uris.size());
+                    } else {
                         playing = false;
                         push();
                     }
@@ -445,9 +489,21 @@ public class PlayerService extends Service {
         playAt(0);
     }
 
+    /** 随机模式挑一条不是当前的。只有一条时还是它自己 */
+    private int randOther() {
+        if (uris.size() <= 1) return 0;
+        int n = idx;
+        for (int i = 0; i < 8 && n == idx; i++) {
+            n = (int) (Math.random() * uris.size());
+        }
+        return n == idx ? (idx + 1) % uris.size() : n;
+    }
+
     public void next() {
         if (uris.size() <= 1) {
             playAt(idx);
+        } else if (mode == M_SHUFFLE) {
+            playAt(randOther());
         } else {
             playAt((idx + 1) % uris.size());
         }
@@ -456,9 +512,34 @@ public class PlayerService extends Service {
     public void prev() {
         if (uris.size() <= 1) {
             playAt(idx);
+        } else if (mode == M_SHUFFLE) {
+            playAt(randOther());
         } else {
             playAt((idx - 1 + uris.size()) % uris.size());
         }
+    }
+
+    public int mode() {
+        return mode;
+    }
+
+    public void setMode(int m) {
+        if (m < M_ONE || m > M_SHUFFLE) m = M_LIST;
+        mode = m;
+        if (sp != null) sp.edit().putInt("mode", m).apply();
+        try {
+            if (mp != null) mp.setLooping(mode == M_ONE && !stopAfter);
+        } catch (Throwable ignored) {
+        }
+        push();
+    }
+
+    /** 通知与播放条上显示的模式名 */
+    public String modeName() {
+        if (mode == M_ONE) return T.s("mode_one");
+        if (mode == M_ORDER) return T.s("mode_order");
+        if (mode == M_SHUFFLE) return T.s("mode_shuffle");
+        return T.s("mode_list");
     }
 
     public int index() {
@@ -499,7 +580,7 @@ public class PlayerService extends Service {
     }
 
     public boolean isLooping() {
-        return looping;
+        return mode == M_ONE || mode == M_LIST;
     }
 
     /** 当前这条的 Uri，界面要靠它找标记 */
@@ -598,7 +679,7 @@ public class PlayerService extends Service {
         h.removeCallbacks(fadeRun);
         stopAfter = false;
         try {
-            if (mp != null) mp.setLooping(looping);
+            if (mp != null) mp.setLooping(mode == M_ONE);
         } catch (Throwable ignored) {
         }
         if (minutes <= 0) {
@@ -738,7 +819,7 @@ public class PlayerService extends Service {
                     ? "夜车厢" : curTitle,
                     playing ? (sleepLeft() > 0
                             ? T.s("sleep_left") + mmss(sleepLeft())
-                            : T.s("loop")) : T.s("pause")));
+                            : modeName()) : T.s("pause")));
         } catch (Throwable ignored) {
         }
     }
