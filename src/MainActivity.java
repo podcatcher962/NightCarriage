@@ -173,11 +173,51 @@ public class MainActivity extends Activity {
         final int md = in == null ? -1 : in.getIntExtra("mode", -1);
         // 自测用：--ei fav 0，MIUI 把 adb 的点击封了，收藏只能从参数进
         final int favIdx = in == null ? -1 : in.getIntExtra("fav", -1);
+        // 自测用：--ei mklist 0 建一个列表并放进去；--ei addlist 1 再加一条；
+        // --ei listfav 1 收藏它。播放列表这条线全靠这三个参数验
+        final int mkList = in == null ? -1 : in.getIntExtra("mklist", -1);
+        final int addList = in == null ? -1 : in.getIntExtra("addlist", -1);
+        final int listFav = in == null ? -1 : in.getIntExtra("listfav", -1);
+        // 自测用：--ei plname 1 换个名字（adb 传中文参数会乱码，只好给几档现成的）
+        final int plName = in == null ? -1 : in.getIntExtra("plname", -1);
+        final int cleanLists = in == null ? -1 : in.getIntExtra("cleanlists", -1);
+        final int plPlay = in == null ? -1 : in.getIntExtra("plplay", -1);
         wantSleep = sleep;
         ui.postDelayed(new Runnable() {
             @Override
             public void run() {
                 int tb = getIntent() == null ? -1 : getIntent().getIntExtra("tab", -1);
+                if (cleanLists == 1) {
+                    for (int i = lib.sources.size() - 1; i >= 0; i--) {
+                        if (lib.sources.get(i).kind == Library.K_LIST) lib.sources.remove(i);
+                    }
+                    lib.save();
+                    render();
+                }
+                if (mkList >= 0 && mkList < samples.size()) {
+                    String[] nm = {"睡前清单", "雨夜那几条", "评书从第三回", "夜里听过的"};
+                    int pi = plName < 0 ? 0 : Math.min(plName, nm.length - 1);
+                    Library.Source s = lib.newList(nm[pi]);
+                    lib.addToList(s, samples.get(mkList));
+                    lib.save();
+                    render();
+                }
+                if (addList >= 0 && addList < samples.size()) {
+                    List<Library.Source> pls = lib.playlists();
+                    if (!pls.isEmpty()) {
+                        lib.addToList(pls.get(0), samples.get(addList));
+                        lib.save();
+                        render();
+                    }
+                }
+                if (listFav >= 0) {
+                    List<Library.Source> pls = lib.playlists();
+                    if (!pls.isEmpty()) {
+                        pls.get(0).fav = listFav == 1;
+                        lib.save();
+                        render();
+                    }
+                }
                 if (tb == 1) {
                     tab = 1;
                     paintTabs();
@@ -192,6 +232,17 @@ public class MainActivity extends Activity {
                     render();
                 }
                 if (play >= 0 && play < samples.size()) startTrack(samples.get(play));
+                // 自测用：--ei plplay 0 打开第一个播放列表并从第 0 条起播
+                if (plPlay >= 0) {
+                    List<Library.Source> pls = lib.playlists();
+                    if (!pls.isEmpty()) {
+                        tab = 1;
+                        openKey = pls.get(0).key;
+                        paintTabs();
+                        render();
+                        if (plPlay < view.size()) startTrack(view.get(plPlay));
+                    }
+                }
                 if (seek >= 0 || st) {
                     Intent si = new Intent(MainActivity.this, PlayerService.class);
                     si.putExtra("cmd", st ? "stoptrack" : "");
@@ -233,7 +284,41 @@ public class MainActivity extends Activity {
             if (!lib.sources.isEmpty()) openSource(lib.sources.get(0).key);
         } else if ("sort".equals(open)) showSortSheet();
         else if ("mode".equals(open)) showModeSheet();
-        else showDoc(open);
+        // 自测用：MIUI 封了 adb 的模拟点击，这些面板只能靠参数打开
+        else if ("addlist".equals(open)) {
+            ensureView();
+            if (!view.isEmpty()) showAddToList(view.get(0));
+            else if (!samples.isEmpty()) showAddToList(samples.get(0));
+        } else if ("newlist".equals(open)) newList(null);
+        else if ("delconfirm".equals(open)) {
+            List<Library.Source> pls = lib.playlists();
+            if (!pls.isEmpty()) confirmRemove(pls.get(0));
+        } else if ("trackmenu".equals(open)) {
+            ensureView();
+            if (!view.isEmpty()) showTrackMenu(view.get(0));
+        } else if ("list".equals(open)) {
+            List<Library.Source> pls = lib.playlists();
+            if (!pls.isEmpty()) {
+                tab = 1;
+                openKey = pls.get(0).key;
+                paintTabs();
+                render();
+            }
+        } else showDoc(open);
+    }
+
+    /** 自测入口用：手上没站在某个列表里时，先站到第一个播放列表里 */
+    private void ensureView() {
+        // 不能只判 view 空：停在总览页时 view 里还留着上一次样本页的 16 条，
+        // 那样会把样本当成列表里的曲目，菜单也会少一项
+        if (openKey != null && tab == 1) return;
+        List<Library.Source> pls = lib.playlists();
+        if (!pls.isEmpty()) {
+            tab = 1;
+            openKey = pls.get(0).key;
+            paintTabs();
+            render();
+        }
     }
 
     // ---------------------------------------------------------------- 界面
@@ -591,7 +676,11 @@ public class MainActivity extends Activity {
         paintTabs();
         listBox.removeAllViews();
         int mineN = 0;
-        for (Library.Source s : lib.sources) mineN += s.tracks.size();
+        for (Library.Source s : lib.sources) {
+            // 播放列表里是引用，同一条会被算第二遍，别让它把「我的 N 条」吹大
+            if (s.kind == Library.K_LIST) continue;
+            mineN += s.tracks.size();
+        }
         headSub.setText(T.f("stat", samples.size(), mineN));
         if (tab == 0) renderSamples();
         else renderMine();
@@ -618,15 +707,39 @@ public class MainActivity extends Activity {
         renderSources();
     }
 
-    /** 总览：每个导入的文件夹一张卡，散装单曲一张，收藏与历史各一张 */
+    /**
+     * 总览：先「导入的」（文件夹 + 单曲），再「我的播放列表」
+     * （自己攒的 + 收藏 + 最近播放）。
+     *
+     * 分成两区是有必要的：前者是「文件在哪」，后者是「我想怎么听」。
+     * 混在一起的话，用户攒了五六个列表之后，找一个文件夹要往下翻。
+     */
     private void renderSources() {
         boolean any = false;
         if (!samples.isEmpty()) {
             listBox.addView(srcRow(SAMP_KEY, T.s("src_samples"), samples.size()));
             any = true;
         }
+
+        List<Library.Source> trees = new ArrayList<Library.Source>();
         for (Library.Source s : lib.sources) {
+            if (s.kind == Library.K_LIST) continue;
             if (s.tracks.isEmpty() && !s.stale) continue;
+            trees.add(s);
+        }
+        if (!trees.isEmpty()) {
+            head(T.s("imp_head"));
+            for (Library.Source s : trees) {
+                listBox.addView(srcRow(s, s.name, s.tracks.size()));
+                any = true;
+            }
+        }
+
+        List<Library.Source> pls = lib.playlists();
+        if (!pls.isEmpty() || favList().size() > 0 || Library.history(this).size() > 0) {
+            head(T.s("pl_head"));
+        }
+        for (Library.Source s : pls) {
             listBox.addView(srcRow(s, s.name, s.tracks.size()));
             any = true;
         }
@@ -634,6 +747,16 @@ public class MainActivity extends Activity {
         if (favN > 0) listBox.addView(srcRow(FAV_KEY, T.s("fav"), favN));
         int histN = Library.history(this).size();
         if (histN > 0) listBox.addView(srcRow(HIST_KEY, T.s("history"), histN));
+
+        // 新建放在列表区末尾：想建的时候手就在这儿，不用回顶部
+        Button nb = flat("＋ " + T.s("new_list"), Theme.ACC, 12);
+        nb.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                newList(null);
+            }
+        });
+        listBox.addView(nb);
 
         if (!any) {
             note(T.s("empty_m"));
@@ -697,12 +820,34 @@ public class MainActivity extends Activity {
         col.addView(t1);
 
         TextView t2 = new TextView(this);
-        String cnt = T.f("cnt", n);
+        String cnt = T.cnt(n);
         t2.setText(sec > 0 ? cnt + "  ·  " + human(sec) : cnt);
         t2.setTextColor(Theme.DIM);
         t2.setTextSize(11);
         t2.setPadding(0, dp(4), 0, 0);
         col.addView(t2);
+
+        // 自己的列表能收藏：收过的排到列表区最前面，夜里不用翻
+        if (src instanceof Library.Source && ((Library.Source) src).kind == Library.K_LIST) {
+            final Library.Source ls = (Library.Source) src;
+            final TextView st = new TextView(this);
+            st.setText(ls.fav ? "★" : "☆");
+            st.setTextColor(ls.fav ? Theme.ACC : Theme.DIM);
+            st.setTextSize(17);
+            st.setGravity(Gravity.CENTER);
+            st.setPadding(dp(10), dp(6), dp(4), dp(6));
+            st.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    ls.fav = !ls.fav;
+                    lib.save();
+                    toast(T.s(ls.fav ? "fav_add" : "fav_del"));
+                    render();
+                    scrollTop();
+                }
+            });
+            r.addView(st);
+        }
 
         TextView ar = new TextView(this);
         ar.setText("›");
@@ -794,6 +939,7 @@ public class MainActivity extends Activity {
     private void renderTracks() {
         List<Library.Track> raw;
         String title;
+        Library.Source src = null;
         if (FAV_KEY.equals(openKey)) {
             raw = favList();
             title = T.s("fav");
@@ -804,14 +950,16 @@ public class MainActivity extends Activity {
             raw = samples;
             title = T.s("src_samples");
         } else {
-            Library.Source s = lib.find(openKey);
-            raw = s == null ? new ArrayList<Library.Track>() : s.tracks;
-            title = s == null ? "" : s.name;
-            if (s != null && s.stale) note(T.s("stale_tree"));
+            src = lib.find(openKey);
+            raw = src == null ? new ArrayList<Library.Track>() : src.tracks;
+            title = src == null ? "" : src.name;
+            if (src != null && src.stale) note(T.s("stale_tree"));
         }
+        final boolean isList = src != null && src.kind == Library.K_LIST;
 
-        // 历史按播放顺序、样本按设计好的顺序，都不跟着排序走
-        boolean sortable = !HIST_KEY.equals(openKey) && !SAMP_KEY.equals(openKey);
+        // 历史按播放顺序、样本按设计好的顺序，自定义列表按加入顺序：
+        // 那个顺序是用户自己挑出来的，拿全局排序一冲就白挑了
+        boolean sortable = !HIST_KEY.equals(openKey) && !SAMP_KEY.equals(openKey) && !isList;
         view.clear();
         view.addAll(sortable ? lib.sorted(raw) : raw);
 
@@ -849,13 +997,16 @@ public class MainActivity extends Activity {
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setPadding(0, 0, 0, dp(8));
 
-        TextView sortB = flat(T.s("sort") + "：" + Library.sortName(lib.sort), Theme.SUB, 11);
-        sortB.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showSortSheet();
-            }
-        });
+        TextView sortB = flat(isList ? T.cnt(view.size())
+                : T.s("sort") + "：" + Library.sortName(lib.sort), Theme.SUB, 11);
+        if (!isList) {
+            sortB.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showSortSheet();
+                }
+            });
+        }
         tools.addView(sortB, weight());
 
         final PlayerService ps = PlayerService.I;
@@ -891,6 +1042,9 @@ public class MainActivity extends Activity {
                     }
                 });
                 listBox.addView(b);
+            } else if (isList) {
+                // 自己建的列表，空着的时候得告诉人怎么往里放
+                note(T.s("empty_list"));
             } else {
                 note(T.s(FAV_KEY.equals(openKey) ? "empty_fav"
                         : HIST_KEY.equals(openKey) ? "empty_hist" : "empty_m"));
@@ -974,6 +1128,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSrcMenu(final Library.Source s) {
+        final boolean pl = s.kind == Library.K_LIST;
         LinearLayout card = panel();
         card.addView(sheetTitle(s.name));
         card.addView(mrow(T.s("rename"), false, new Runnable() {
@@ -981,13 +1136,26 @@ public class MainActivity extends Activity {
                 renameSource(s);
             }
         }));
-        card.addView(mrow(T.s("rescan"), false, new Runnable() {
-            public void run() {
-                close();
-                rescanAll();
-            }
-        }));
-        card.addView(mrow(T.s("remove"), true, new Runnable() {
+        if (pl) {
+            card.addView(mrow(T.s(s.fav ? "list_unfav" : "list_fav"), false, new Runnable() {
+                public void run() {
+                    s.fav = !s.fav;
+                    lib.save();
+                    close();
+                    toast(T.s(s.fav ? "fav_add" : "fav_del"));
+                    render();
+                    scrollTop();
+                }
+            }));
+        } else {
+            card.addView(mrow(T.s("rescan"), false, new Runnable() {
+                public void run() {
+                    close();
+                    rescanAll();
+                }
+            }));
+        }
+        card.addView(mrow(T.s(pl ? "del_list" : "remove"), true, new Runnable() {
             public void run() {
                 confirmRemove(s);
             }
@@ -996,40 +1164,28 @@ public class MainActivity extends Activity {
     }
 
     private void renameSource(final Library.Source s) {
-        close();
-        final android.widget.EditText ed = new android.widget.EditText(this);
-        ed.setText(s.name);
-        try { ed.setSelection(s.name.length()); } catch (Throwable ignored) {}
-        ed.setPadding(dp(20), dp(10), dp(20), dp(10));
-        new AlertDialog.Builder(this)
-                .setTitle(T.s("rename_q"))
-                .setView(ed)
-                .setPositiveButton(T.s("ok"), new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        String n = ed.getText().toString().trim();
-                        if (n.length() > 0) s.name = n;
-                        lib.save();
-                        render();
-                    }
-                })
-                .setNegativeButton(T.s("cancel"), null)
-                .show();
+        askText(T.s("rename_q"), s.name, s.name, new OnText() {
+            @Override
+            public void on(String n) {
+                if (n.length() > 0) s.name = n;
+                lib.save();
+                render();
+            }
+        });
     }
 
     private void confirmRemove(final Library.Source s) {
-        close();
-        new AlertDialog.Builder(this)
-                .setTitle(T.s("remove"))
-                .setMessage(T.s("remove_q"))
-                .setPositiveButton(T.s("remove"), new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        final boolean pl = s.kind == Library.K_LIST;
+        askYes(T.s(pl ? "del_list" : "remove"), T.s(pl ? "del_list_q" : "remove_q"),
+                T.s(pl ? "del_list" : "remove"), new Runnable() {
+                    public void run() {
                         lib.remove(s);
                         lib.save();
+                        // 正站在这个列表里删的，得退回总览，否则页面指向一个不存在的 key
+                        if (s.key.equals(openKey)) openKey = null;
                         render();
                     }
-                })
-                .setNegativeButton(T.s("cancel"), null)
-                .show();
+                });
     }
 
     private void showTrackMenu(final Library.Track t) {
@@ -1045,6 +1201,12 @@ public class MainActivity extends Activity {
                         render();
                     }
                 }));
+        card.addView(mrow(T.s("add_to_list"), true, new Runnable() {
+            public void run() {
+                showAddToList(t);
+            }
+        }));
+        // 自定义列表里移出，只是从这一组拿掉，文件和收藏都还在
         boolean inList = t.key != null && !"samples".equals(t.key) && !"hist".equals(t.key);
         if (inList) {
             card.addView(mrow(T.s("remove"), false, new Runnable() {
@@ -1065,18 +1227,184 @@ public class MainActivity extends Activity {
         sheet(card, false);
     }
 
-    private void confirmClearHist() {
-        new AlertDialog.Builder(this)
-                .setTitle(T.s("clear_hist"))
-                .setMessage(T.s("clear_q"))
-                .setPositiveButton(T.s("ok"), new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        Library.clearHistory(MainActivity.this);
-                        closeSource();
+    /**
+     * 新建一个播放列表。
+     *
+     * seed 不为空时是「加入列表 → 新建」，建完顺手把这条放进去 ——
+     * 让用户先建空列表再回去找这条，纯属多走一趟。
+     */
+    private void newList(final Library.Track seed) {
+        askText(T.s("rename_q"), T.s("new_list"), null, new OnText() {
+            @Override
+            public void on(String n) {
+                if (n.length() == 0) n = T.s("new_list");
+                Library.Source s = lib.newList(n);
+                if (seed != null) lib.addToList(s, seed);
+                lib.save();
+                // 留在总览：新卡片就在「我的播放列表」里，看得见建好了
+                if (openKey != null) openKey = null;
+                render();
+                scrollTop();
+                // 空列表说「已建好」，带种子说「已加入」，别混
+                toast(T.f(seed != null ? "added_to_list" : "list_added", s.name));
+            }
+        });
+    }
+
+    /** 加入列表：列出现有的自定义列表，已经收过的打勾 */
+    private void showAddToList(final Library.Track t) {
+        LinearLayout card = panel();
+        card.addView(sheetTitle(T.s("add_to_list")));
+        List<Library.Source> pls = lib.playlists();
+        for (final Library.Source s : pls) {
+            final boolean has = lib.listHas(s, t.uri);
+            card.addView(mrow(s.name + (has ? "　✓" : ""), !has, new Runnable() {
+                public void run() {
+                    if (lib.listHas(s, t.uri)) {
+                        close();
+                        toast(T.f("already_in_list", s.name));
+                        return;
                     }
-                })
-                .setNegativeButton(T.s("cancel"), null)
-                .show();
+                    lib.addToList(s, t);
+                    lib.save();
+                    close();
+                    toast(T.f("added_to_list", s.name));
+                    render();
+                }
+            }));
+        }
+        if (pls.isEmpty()) note2(card, T.s("empty_list"));
+        card.addView(mrow("＋ " + T.s("new_list"), true, new Runnable() {
+            public void run() {
+                newList(t);
+            }
+        }));
+        sheet(card, pls.size() > 6);
+    }
+
+    /** 面板里的一行灰字说明（sheet 内没有 listBox 的 note） */
+    private void note2(LinearLayout card, String s) {
+        TextView h = new TextView(this);
+        h.setText(s);
+        h.setTextColor(Theme.SUB);
+        h.setTextSize(12);
+        h.setLineSpacing(dp(4), 1f);
+        h.setPadding(dp(18), dp(4), dp(18), dp(12));
+        card.addView(h);
+    }
+
+    /**
+     * 输入框与确认框也走自绘面板。
+     *
+     * 系统的 AlertDialog 在 MIUI 上不看应用自己的明暗，浅色界面里会弹一块
+     * 中灰底 + 深色字（实测 #666666 底 #0d0e10 字），几乎看不清。既然列表、
+     * 菜单都是自绘的，这两个也一并自绘，风格才统一。
+     */
+    private interface OnText {
+        void on(String s);
+    }
+
+    private void askText(String title, String hint, String init, final OnText cb) {
+        close();
+        LinearLayout card = panel();
+        card.addView(sheetTitle(title));
+        final android.widget.EditText ed = new android.widget.EditText(this);
+        ed.setSingleLine(true);
+        ed.setTextColor(Theme.TXT);
+        ed.setHintTextColor(Theme.DIM);
+        ed.setTextSize(15);
+        ed.setHint(hint == null ? "" : hint);
+        if (init != null && init.length() > 0) {
+            ed.setText(init);
+            try { ed.setSelection(init.length()); } catch (Throwable ignored) {}
+        }
+        ed.setPadding(dp(18), dp(10), dp(18), dp(10));
+        // 打完字直接按回车就确认，不用抬手去点按钮
+        ed.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        ed.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent ev) {
+                boolean done = actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                        || (ev != null && ev.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER);
+                if (!done) return false;
+                String s = ed.getText().toString().trim();
+                close();
+                cb.on(s);
+                return true;
+            }
+        });
+        card.addView(ed);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(6), dp(6), dp(2));
+        TextView cancel = flat(T.s("cancel"), Theme.SUB, 13);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                close();
+            }
+        });
+        row.addView(cancel, weight());
+        TextView ok = flat(T.s("ok"), Theme.ACC, 13);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String s = ed.getText().toString().trim();
+                close();
+                cb.on(s);
+            }
+        });
+        row.addView(ok, weight());
+        card.addView(row);
+
+        sheet(card, false);
+        ed.requestFocus();
+        try {
+            if (dlg != null && dlg.getWindow() != null) {
+                dlg.getWindow().setSoftInputMode(
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void askYes(String title, String msg, String yes, final Runnable onYes) {
+        close();
+        LinearLayout card = panel();
+        card.addView(sheetTitle(title));
+        note2(card, msg);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(4), dp(6), dp(2));
+        TextView cancel = flat(T.s("cancel"), Theme.SUB, 13);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                close();
+            }
+        });
+        row.addView(cancel, weight());
+        TextView ok = flat(yes, Theme.ACC, 13);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                close();
+                onYes.run();
+            }
+        });
+        row.addView(ok, weight());
+        card.addView(row);
+        sheet(card, false);
+    }
+
+    private void confirmClearHist() {
+        askYes(T.s("clear_hist"), T.s("clear_q"), T.s("ok"), new Runnable() {
+            public void run() {
+                Library.clearHistory(MainActivity.this);
+                closeSource();
+            }
+        });
     }
 
     private void addFooter() {

@@ -31,6 +31,9 @@ public class T {
             "src_files", "src_samples", "added_n", "no_audio", "pick_fail",
             "src_tracks", "playing_now", "add_to_fav", "del_from_fav", "more",
             "mode",
+            "imp_head", "pl_head", "new_list", "add_to_list", "added_to_list",
+            "already_in_list", "empty_list", "del_list", "del_list_q",
+            "list_fav", "list_unfav", "list_added", "pl_cnt",
     };
 
     private static final String[] ZH = {
@@ -88,6 +91,10 @@ public class T {
             "没能读到选中的文件",
             "共 %1$d 首 · %2$s", "正在播放", "收藏", "取消收藏", "更多",
             "播放模式",
+            "导入的", "我的播放列表", "新建列表", "加入列表", "已加入「%1$s」",
+            "「%1$s」里已经有了", "这个列表还是空的。在任意曲目上长按，选「加入列表」就能放进来。",
+            "删除列表", "删掉这个列表？里面的曲目和文件都不动，只是不再显示这一组。",
+            "收藏这个列表", "取消收藏这个列表", "已建好「%1$s」", "%1$d 首",
     };
 
     private static final String[] EN = {
@@ -153,6 +160,13 @@ public class T {
             "Couldn't read the files you picked",
             "%1$d tracks · %2$s", "Now playing", "Favourite", "Unfavourite", "More",
             "Play mode",
+            "Imported", "My playlists", "New playlist", "Add to playlist",
+            "Added to \"%1$s\"", "Already in \"%1$s\"",
+            "This playlist is empty. Long-press any track and choose \"Add to playlist\".",
+            "Delete playlist",
+            "Delete this playlist? The tracks and files stay put; only this grouping goes away.",
+            "Favourite this playlist", "Unfavourite this playlist",
+            "Created \"%1$s\"", "%1$d tracks",
     };
 
     public static String s(String k) {
@@ -166,6 +180,12 @@ public class T {
         } catch (Throwable e) {
             return s(k);
         }
+    }
+
+    /** 英文里 1 track 不加 s；中文「1 首」不用管 */
+    public static String cnt(int n) {
+        if (n == 1 && Theme.lang.equals("en")) return "1 track";
+        return f("cnt", n);
     }
 
     // 自带英文，不走 key 表

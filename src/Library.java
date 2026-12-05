@@ -42,6 +42,8 @@ public class Library {
     /** 用户导入的两种来源。内置样本不在这里，它由 MainActivity 单独管。 */
     public static final int K_TREE = 1;
     public static final int K_FILES = 2;
+    /** 自己攒的播放列表：存的是引用，不复制文件，顺序就是加入顺序 */
+    public static final int K_LIST = 3;
 
     public static final int SORT_NAME = 0;
     public static final int SORT_MTIME = 1;
@@ -65,6 +67,8 @@ public class Library {
         public String key;
         public String name;
         public int kind;
+        /** 只有自定义列表用：收藏过的排到前面，夜里少找一次 */
+        public boolean fav;
         /** 授权失效：不报错、不静默，列表上给一条能点的提示 */
         public boolean stale;
         public final List<Track> tracks = new ArrayList<Track>();
@@ -102,6 +106,8 @@ public class Library {
                     s.kind = num(p[1], K_TREE);
                     s.key = p[2];
                     s.name = p[3];
+                    // 第五列是 1.7 才加的；老文件只有四列，读出来当没收藏
+                    s.fav = p.length >= 5 && "1".equals(p[4].trim());
                     sources.add(s);
                     cur = s;
                 } else if ("T".equals(p[0]) && p.length >= 9 && cur != null) {
@@ -132,7 +138,8 @@ public class Library {
         StringBuilder sb = new StringBuilder();
         for (Source s : sources) {
             sb.append("S\t").append(s.kind).append('\t').append(esc(s.key))
-                    .append('\t').append(esc(s.name)).append('\n');
+                    .append('\t').append(esc(s.name)).append('\t')
+                    .append(s.fav ? 1 : 0).append('\n');
             for (Track t : s.tracks) {
                 sb.append("T\t").append(esc(t.key)).append('\t').append(esc(t.uri))
                         .append('\t').append(esc(t.name)).append('\t').append(esc(t.desc))
@@ -204,15 +211,94 @@ public class Library {
         return s;
     }
 
+    /**
+     * 新建一个自定义列表。
+     *
+     * key 用时间戳而不是名字：名字随时能改，key 是曲目回指的依据，
+     * 改了名就对不上了。前缀 pl 也不会跟 content:// 的文件夹 key 撞。
+     */
+    public Source newList(String name) {
+        Source s = new Source();
+        s.kind = K_LIST;
+        s.key = "pl" + System.currentTimeMillis();
+        String n = name == null ? "" : name.trim();
+        if (n.length() == 0) n = "新列表";
+        // 两个同名的「睡前清单」在总览里分不出来，顺手加个序号
+        String base = n;
+        int i = 2;
+        while (listNameTaken(n)) {
+            n = base + " " + i;
+            i++;
+        }
+        s.name = n;
+        sources.add(s);
+        return s;
+    }
+
+    private boolean listNameTaken(String n) {
+        for (Source s : sources) {
+            if (s.kind == K_LIST && n.equals(s.name)) return true;
+        }
+        return false;
+    }
+
+    /** 总览里的顺序：收藏过的先冒头，其余按建立的先后 */
+    public List<Source> playlists() {
+        List<Source> hit = new ArrayList<Source>();
+        List<Source> rest = new ArrayList<Source>();
+        for (Source s : sources) {
+            if (s.kind != K_LIST) continue;
+            if (s.fav) hit.add(s);
+            else rest.add(s);
+        }
+        hit.addAll(rest);
+        return hit;
+    }
+
+    public boolean listHas(Source s, String uri) {
+        if (s == null || uri == null) return false;
+        for (Track t : s.tracks) if (uri.equals(t.uri)) return true;
+        return false;
+    }
+
+    /**
+     * 把一条曲目加进自定义列表。
+     *
+     * 存的是引用（uri 加上当时的标题、时长），不复制文件：一个文件可以被
+     * 好几个列表同时引用，也不占第二份空间。已经在这列表里就返回 null，
+     * 界面据此提示「已经在里面了」，而不是默默加出两条一样的。
+     */
+    public Track addToList(Source s, Track from) {
+        if (s == null || from == null || from.uri == null) return null;
+        if (listHas(s, from.uri)) return null;
+        Track t = new Track();
+        t.key = s.key;
+        t.uri = from.uri;
+        t.name = from.name;
+        t.desc = from.desc;
+        t.sec = from.sec;
+        t.size = from.size;
+        t.mtime = from.mtime;
+        t.added = System.currentTimeMillis();
+        s.tracks.add(t);
+        return t;
+    }
+
     public void remove(Source s) {
         sources.remove(s);
         for (Track t : s.tracks) durCache.remove(t.uri);
     }
 
-    /** 从列表里去掉一条（只是不再显示，文件本身不动） */
+    /**
+     * 从列表里去掉一条（只是不再显示，文件本身不动）。
+     *
+     * 自定义列表移出去不算「不要这条」——同一个文件可能还留在别的列表、
+     * 还收在收藏里；只有从导入的来源里移出，才顺手把收藏也去掉。
+     */
     public void removeTrack(Source s, Track t) {
+        if (s == null) return;
         s.tracks.remove(t);
-        favs.remove(t.uri);
+        if (s.kind != K_LIST) favs.remove(t.uri);
     }
 
     public boolean isFav(String uri) {
@@ -253,7 +339,9 @@ public class Library {
      * 扫不动时保留原来那批（只是标 stale），总比让用户看着空列表好。
      */
     public boolean scan(Context c, Source s) {
-        if (s.kind == K_FILES) {
+        if (s.kind == K_FILES || s.kind == K_LIST) {
+            // 散装单曲没有目录可扫；自定义列表是引用，更不能重扫，
+            // 一扫就把用户自己排的顺序和挑过的曲目全冲掉了
             s.stale = false;
             return true;
         }

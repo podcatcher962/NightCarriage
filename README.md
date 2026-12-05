@@ -38,6 +38,14 @@ point it at.
 - **Favourites and recently played.** The star on the right saves the whole track — a different
   thing from the ☆ on the player bar, which marks a moment. Anything played shows up under Recently
   played, up to a hundred entries, with no duplicates.
+- **Playlists of your own.** Gather a few tracks from different folders into one list — "the rainy
+  night ones". Tap "+ New playlist" at the bottom of My audio, name it, then long-press any track
+  and choose "Add to playlist". A playlist keeps the order you added things in and ignores the sort;
+  a playlist can be favourited too, and favourites float to the top. Long-press a playlist to
+  rename, favourite or delete it — deleting only hides that grouping, the files stay.
+
+    ![Playlists of your own](docs/shot-playlist.png)
+
 - **Sorting.** Name / date modified / file size / duration / import order, switched at the top of a
   list.
 
@@ -84,14 +92,17 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.6.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.7.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,804,855 B (89.5 MiB), versionCode 10600, minSdk 23 |
+| APK | 93,808,951 B (89.5 MiB), versionCode 10700, minSdk 23 |
 | Samples | 16 × 20:00, ogg 24 kHz mono 30 kbps, 4.9 MB each |
 | Web build | 16 × 6:00, AAC-LC 32 kbps mono, 22.8 MB total |
-| List grouping | the three folders already on the device became 4 / 31 / 3 track cards after the upgrade, 38 in total, same as before |
+| Playlists | a new list reads "0 tracks"; after adding three it reads "3 tracks · 1 h 12 min", in the order they were added |
+| Playlist favourite | the star on the card turns ☆ into ★ and floats that list to the top; two lists with the same name become "睡前清单" and "睡前清单 2" automatically |
+| Playing a list | started the first track of a 3-track list, seeked to 19:54, and `dumpsys media_session` moved from "炉火与琴" to "午后咖啡馆" — the queue is that list, it does not spill into other folders |
+| List grouping | the three folders already on the device still show 4 / 31 / 3 tracks, 38 in total; playlist references are not counted twice in "mine" |
 | Play modes | repeat all: first track jumped to its end, moved on to the second; repeat one: came back to 0:02 of the same track; play in order: the last track ended and stayed stopped; shuffle: jumped to a non-adjacent track |
 | Favourites | tapping the star turned ☆ into ★ and a Favourites card appeared reading "1 track · 20 min" |
 | Recently played | three tracks in a row showed three entries; replaying one did not add a duplicate |
@@ -99,6 +110,10 @@ Numbers from the 1.6.0 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 | Media session | `dumpsys media_session` reports the media button session as `cn.lanlan.yeche/yeche`; the shade shows the system media card with prev / pause / next |
 | Stop after track | jumped to 1:58:30, set the option, went to PAUSED at 1:59:59 instead of looping |
 | Marks | dropped at 5:23, star turned solid; still matched at 5:28 (±8 s window) |
+
+Every dialog in this build is drawn by the app: MIUI ignores the app's own light/dark choice for
+system dialogs and pops a `#666666` panel with `#0d0e10` text, which is barely readable. Text input
+and confirmations now use the same `Theme.CARD` panels as the lists and menus.
 
 The fade curve is carried over from 1.5.0: recorded with `scrcpy --audio-source=output` and measured
 with `volumedetect` in five-second slices — −31.7 → −33.6 → −37.3 → −43.0 → −54.9 dB → silent over
