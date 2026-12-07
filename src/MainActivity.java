@@ -939,7 +939,7 @@ public class MainActivity extends Activity {
                 List<NetDav.Entry> es = null;
                 NetDav.Err err = null;
                 try {
-                    es = NetDav.listAll(url, user, pass, 3);
+                    es = listNet(url, user, pass);
                 } catch (NetDav.Err e) {
                     err = e;
                 } catch (Throwable e) {
@@ -958,7 +958,7 @@ public class MainActivity extends Activity {
 
     private void netDone(String url, String user, String pass,
                          List<NetDav.Entry> es, NetDav.Err err) {
-        android.util.Log.i("yeche", "连完了 err=" + err
+        android.util.Log.i("yeche", "连完了 err=" + err + " kind=" + (err == null ? -1 : err.kind)
                 + " 条目=" + (es == null ? -1 : es.size()));
         if (err != null) {
             if (err.kind == NetDav.Err.AUTH) toast(T.s("net_bad_auth"));
@@ -1031,7 +1031,7 @@ public class MainActivity extends Activity {
                 List<NetDav.Entry> es = null;
                 NetDav.Err err = null;
                 try {
-                    es = NetDav.listAll(s.key, user, pass, 3);
+                    es = listNet(s.key, user, pass);
                 } catch (NetDav.Err e) {
                     err = e;
                 } catch (Throwable e) {
@@ -1059,6 +1059,16 @@ public class MainActivity extends Activity {
                 });
             }
         }, "dav-refresh").start();
+    }
+
+    /**
+     * 网络位置两种协议：http(s) 走 WebDAV，smb:// 走 SMB。
+     * 返回的 Entry 是同一个结构，上层不用分叉。
+     */
+    private static List<NetDav.Entry> listNet(String url, String user, String pass)
+            throws NetDav.Err {
+        if (SmbNet.isSmb(url)) return SmbNet.listAll(url, user, pass, 3);
+        return NetDav.listAll(url, user, pass, 3);
     }
 
     private static String trimUrl(String u) {
@@ -1929,7 +1939,7 @@ public class MainActivity extends Activity {
         }
 
         TextView meta = new TextView(this);
-        String mt = tr.sec > 0 ? human(tr.sec) : "…";
+        String mt = tr.sec > 0 ? human(tr.sec) : (tr.size > 0 ? sizeText(tr.size) : "…");
         int nm = marksOf(tr.uri).size();
         if (nm > 0) mt = mt + "  ·  ★ " + nm;
         meta.setText(mt);
@@ -3648,6 +3658,14 @@ public class MainActivity extends Activity {
 
     private String pad(long v) {
         return v < 10 ? "0" + v : "" + v;
+    }
+
+    /** 网络曲目还读不到时长，就先显示文件大小，别让那一行孤零零一个「…」 */
+    private static String sizeText(long b) {
+        if (b <= 0) return "";
+        if (b < 1024) return b + " B";
+        if (b < 1024L * 1024L) return (b / 1024) + " KB";
+        return String.format(java.util.Locale.US, "%.1f MB", b / 1048576.0);
     }
 
     private String human(long sec) {

@@ -95,7 +95,18 @@ public class Txt {
                  + "允许它后台运行，通宵放才不会半路没声。\n\n"
                  + "八、听多久都行\n\n"
                  + "样本和录音都是循环播放的，一段二十分钟可以一直放到天亮。"
-                 + "长时间播放费电，建议插上电源；戴耳机时把音量放低一点。\n";
+                 + "长时间播放费电，建议插上电源；戴耳机时把音量放低一点。\n\n"
+                 + "九、放自己电脑或服务器上的录音\n\n"
+                 + "「我的录音」这一页右上角是「＋ 网络位置」。填地址、账号、密码，连上之后那个目录里"
+                 + "（以及它下面两层）的音频就会列成一张卡，跟导入的文件夹一样点开就放。\n\n"
+                 + "两种地址都认。WebDAV 用 http:// 开头，比如 http://192.168.1.2:8080/dav/。"
+                 + "Windows 共享用 smb:// 开头，写法是 smb://电脑的IP/共享名，比如 smb://192.168.1.2/播客。"
+                 + "共享名是你在电脑上右键文件夹「属性 → 共享」时起的那个名字，不是它的路径。"
+                 + "账号密码就是那台电脑的登录账号。\n\n"
+                 + "连上之后音频留在原来的地方，不占手机空间，也不往手机里拷一份。"
+                 + "拖进度条是直接跳过去，不用等整段传完。\n\n"
+                 + "服务器关掉或断开网络会提示连不上，恢复之后重开这张卡就行。"
+                 + "密码存在本机，和浏览器记住密码是同一级别；不联网的时候这些位置只是打不开，不会上传任何东西。\n";
         }
         if ("about".equals(w)) {
             return "夜车厢  v" + ver + "\n"
@@ -235,7 +246,21 @@ public class Txt {
                  + "8. Play as long as you like\n\n"
                  + "Everything loops, so a twenty-minute take can run until morning. Long playback "
                  + "drains the battery - keep it plugged in, and keep the volume low if you fall "
-                 + "asleep with headphones on.\n";
+                 + "asleep with headphones on.\n\n"
+                 + "9. Recordings on your own computer or server\n\n"
+                 + "\"Network\" on the My Recordings tab (the + button) takes an address, a username and a "
+                 + "password. Once it connects, the audio in that folder - and up to two levels below it - "
+                 + "shows up as a card, and plays the same way an imported folder does.\n\n"
+                 + "Two kinds of address work. WebDAV starts with http://, for example "
+                 + "http://192.168.1.2:8080/dav/. A Windows shared folder starts with smb://, written as "
+                 + "smb://PC-IP/SHARE, for example smb://192.168.1.2/podcasts. The share name is the one you "
+                 + "set under right-click - Properties - Sharing, not the folder path. The username and "
+                 + "password are that computer's.\n\n"
+                 + "Audio stays where it is: no copy on the phone, no space taken. Seeking jumps straight "
+                 + "there instead of waiting for the whole file.\n\n"
+                 + "If the server is off or the network drops, it says it cannot reach it; reopen the card "
+                 + "once things are back. The password is kept on this device only, at the same level as a "
+                 + "browser remembering it. Nothing is uploaded.\n";
         }
         if ("about".equals(w)) {
             return "Night Carriage  v" + ver + "\n"

@@ -1,21 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Build the Night Carriage APK without Gradle.
+"""夜车厢 APK 构建：免 Gradle 手工链。
 
-javac -> d8 (dex) -> aapt2 (resources) -> merge dex -> zipalign -> apksigner
+javac -> d8(dex) -> aapt2(资源) -> 合并 dex -> zipalign -> apksigner 签名
 
-    python tools/build_apk.py 1.2.0 10200
+用法：
+    python build_apk.py            # 0.1.0 / versionCode 1
+    python build_apk.py 0.1.1 2
 
-Environment:
+★ aapt2 在 Windows 上打不开带中文的目录（报 failed to open directory，
+  其实是编码问题）。本工程路径是 D:\\Workuddy\\_发行包\\...，直接编译必失败，
+  所以中间产物全部落在 %TEMP% 下纯英文的目录里，最后只把 APK 拷回来。
 
-    ANDROID_SDK_ROOT   (or ANDROID_HOME)   required
-    JAVA_HOME                              required, JDK 17
-    BUILD_TOOLS                            default 34.0.0
-    NIGHT_KS / NIGHT_KS_PASS / NIGHT_KS_ALIAS
-                                           optional; without them the SDK's
-                                           debug keystore is used
-
-Why not Gradle: this is six Java files and a handful of resources. The whole
-chain runs in a few seconds and there is no wrapper to download.
+★ 脚本放这里不进仓库：它写着本机绝对路径（JDK / SDK / keystore）。
 """
 import io
 import os
@@ -26,64 +22,52 @@ import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-SRC = os.path.join(ROOT, "src")
+AND = os.path.join(HERE, "src")
+
+AB = r"D:\Workuddy\android-build"
+JDK = os.path.join(AB, "dl", "jdk-17.0.13+11")
+SDK = os.path.join(AB, "sdk")
+BT = os.path.join(SDK, "build-tools", "34.0.0")
+ANDROID_JAR = os.path.join(SDK, "platforms", "android-34", "android.jar")
+KS = os.path.join(AB, "lanlan.keystore")
+KS_PASS = "lanlan2026"
+KS_ALIAS = "lanlan"
+
+JAVA_BIN = os.path.join(JDK, "bin")
+JAVAC = os.path.join(JAVA_BIN, "javac.exe")
+AAPT2 = os.path.join(BT, "aapt2.exe")
+D8 = os.path.join(BT, "d8.bat")
+ZIPALIGN = os.path.join(BT, "zipalign.exe")
+APKSIGNER = os.path.join(BT, "apksigner.bat")
 
 PKG = "cn.lanlan.yeche"
 FILEBASE = "YeCheXiang"
 
+# SMB 要 jcifs-ng；它算 NTLMv2 的 MD4 会去 new BouncyCastleProvider()，
+# Android 上没有那个类，所以另配一个只带 MD4 的壳（bc-min.jar）。
+LIBS_DIR = os.path.join(HERE, "libs")
+JARS = sorted(os.path.join(LIBS_DIR, f) for f in os.listdir(LIBS_DIR)
+              if f.endswith(".jar")) if os.path.isdir(LIBS_DIR) else []
+
 VER = sys.argv[1] if len(sys.argv) > 1 else "1.0.0"
 VC = sys.argv[2] if len(sys.argv) > 2 else "10000"
 
-SDK = os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME")
-JDK = os.environ.get("JAVA_HOME")
-BT_VER = os.environ.get("BUILD_TOOLS", "34.0.0")
+STAGE = os.path.join(tempfile.gettempdir(), "yeche_build")
+OUT = os.path.join(HERE, "out")
 
-if not SDK:
-    raise SystemExit("设 ANDROID_SDK_ROOT（或 ANDROID_HOME）")
-if not JDK:
-    raise SystemExit("设 JAVA_HOME 指向 JDK 17")
-
-BT = os.path.join(SDK, "build-tools", BT_VER)
-ANDROID_JAR = os.path.join(SDK, "platforms", "android-34", "android.jar")
-KS = os.environ.get("NIGHT_KS") or os.path.join(
-    os.path.expanduser("~"), ".android", "debug.keystore")
-KS_PASS = os.environ.get("NIGHT_KS_PASS", "android")
-KS_ALIAS = os.environ.get("NIGHT_KS_ALIAS", "androiddebugkey")
-
-STAGE = os.path.join(tempfile.gettempdir(), "nightcarriage_build")
-
-# Match on class descriptors, not bare names: a single-letter class like "T"
-# matches everything in a dex, which makes the self-check worthless.
+# 用类描述符判，别用裸类名：「T」这种单字母裸名在 dex 里必然到处都能匹配上，
+# 自检就白做了。
 CLASSES = ("cn/lanlan/yeche/MainActivity", "cn/lanlan/yeche/PlayerService",
            "cn/lanlan/yeche/Theme", "cn/lanlan/yeche/Txt", "cn/lanlan/yeche/T",
            "cn/lanlan/yeche/Update", "cn/lanlan/yeche/Rail",
-           "cn/lanlan/yeche/Library")
-
-
-def tool(name):
-    """Find a build-tools binary on Windows, macOS or Linux."""
-    for ext in ("", ".exe", ".bat", ".cmd"):
-        p = os.path.join(BT, name + ext)
-        if os.path.exists(p):
-            return p
-    found = shutil.which(name)
-    if found:
-        return found
-    raise SystemExit("找不到 " + name + "（build-tools " + BT_VER + "）")
-
-
-JAVAC = os.path.join(JDK, "bin", "javac")
-if os.name == "nt" and os.path.exists(JAVAC + ".exe"):
-    JAVAC += ".exe"
-AAPT2 = tool("aapt2")
-D8 = tool("d8")
-ZIPALIGN = tool("zipalign")
-APKSIGNER = tool("apksigner")
+           "cn/lanlan/yeche/Library", "cn/lanlan/yeche/NetDav",
+           "cn/lanlan/yeche/SmbNet", "cn/lanlan/yeche/LocalDav",
+           "cn/lanlan/yeche/Md4Digest", "cn/lanlan/yeche/MiniCrypto",
+           "jcifs/smb/SmbFile")
 
 
 def sh(cmd, **kw):
-    if cmd[0].lower().endswith((".bat", ".cmd")):
+    if cmd[0].lower().endswith(".bat"):
         cmd = ["cmd", "/c"] + cmd
     r = subprocess.run(cmd, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", **kw)
@@ -98,56 +82,19 @@ def stage_sources():
         shutil.rmtree(STAGE, ignore_errors=True)
     src = os.path.join(STAGE, "src")
     os.makedirs(src)
-    for f in sorted(os.listdir(SRC)):
+    for f in sorted(os.listdir(AND)):
         if f.endswith(".java") or f == "AndroidManifest.xml":
-            shutil.copy2(os.path.join(SRC, f), os.path.join(src, f))
-    shutil.copytree(os.path.join(SRC, "res"), os.path.join(src, "res"))
-
-    # Assets live in two possible places. During development they sit under
-    # src/assets (that is what the release build packs). A fresh clone has no
-    # src/assets — the audio is tracked as samples/<id>/<id>.ogg instead, so
-    # point the packer at that. Same layout either way: assets/samples/...
-    ad = os.path.join(SRC, "assets")
+            shutil.copy2(os.path.join(AND, f), os.path.join(src, f))
+    shutil.copytree(os.path.join(AND, "res"), os.path.join(src, "res"))
+    ad = os.path.join(AND, "assets")
     if os.path.isdir(ad):
         shutil.copytree(ad, os.path.join(src, "assets"))
-    else:
-        sm = os.path.join(ROOT, "samples")
-        if os.path.isdir(sm):
-            shutil.copytree(sm, os.path.join(src, "assets", "samples"))
-            print("assets: 取自 samples/（%d 个音频）" % len(
-                [f for f in os.listdir(sm) if os.path.isdir(os.path.join(sm, f))]))
-        else:
-            print("assets: 没有找到样本，打出来的包「样本库」会是空的")
     return src
-
-
-def ensure_debug_keystore():
-    """Make ~/.android/debug.keystore if there is none.
-
-    The SDK stopped shipping one years ago, so a fresh clone on a machine
-    without Android Studio fails at the first command with a missing file.
-    Generate the standard debug key instead and carry on.
-    """
-    if os.environ.get("NIGHT_KS") or os.path.exists(KS):
-        return
-    keytool = os.path.join(JDK, "bin", "keytool")
-    if os.name == "nt" and os.path.exists(keytool + ".exe"):
-        keytool += ".exe"
-    d = os.path.dirname(KS)
-    if d and not os.path.isdir(d):
-        os.makedirs(d)
-    print("没有 debug keystore，生成一个：%s" % KS)
-    sh([keytool, "-genkeypair", "-keystore", KS, "-storepass", "android",
-        "-alias", "androiddebugkey", "-keypass", "android",
-        "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
-        "-dname", "CN=Android Debug,O=Android,C=US"])
 
 
 def main():
     os.environ["JAVA_HOME"] = JDK
     os.environ["ANDROID_HOME"] = SDK
-
-    ensure_debug_keystore()
 
     for p in (JAVAC, AAPT2, D8, ZIPALIGN, APKSIGNER, ANDROID_JAR, KS):
         if not os.path.exists(p):
@@ -157,7 +104,7 @@ def main():
     work = os.path.join(STAGE, "work")
     os.makedirs(work)
 
-    # 1. fill the manifest placeholders
+    # 1. manifest 占位符
     man = io.open(os.path.join(src, "AndroidManifest.xml"), encoding="utf-8").read()
     for k, v in (("{PKG}", PKG), ("{VER}", VER), ("{VC}", VC)):
         if k not in man:
@@ -170,32 +117,33 @@ def main():
     srcs = sorted(os.path.join(src, f) for f in os.listdir(src) if f.endswith(".java"))
     cls_dir = os.path.join(work, "classes")
     os.makedirs(cls_dir, exist_ok=True)
+    cp = ANDROID_JAR + ((";" + ";".join(JARS)) if JARS else "")
     sh([JAVAC, "-encoding", "UTF-8", "-source", "8", "-target", "8",
-        "-Xlint:-options", "-classpath", ANDROID_JAR, "-d", cls_dir] + srcs)
+        "-Xlint:-options", "-classpath", cp, "-d", cls_dir] + srcs)
     classes = sorted(os.path.join(dp, f)
                      for dp, dn, fn in os.walk(cls_dir) for f in fn
                      if f.endswith(".class"))
     if not classes:
         raise SystemExit("javac 没产出任何 .class")
 
-    # 3. dex — 先把所有 .class 打成一个 jar 再喂给 d8。
-    #    Windows 的命令行上限是 32767 字符，匿名类一多，光是类名列表就超了；
-    #    打成一个 jar 只剩一个参数，也顺便让 d8 自己决定要不要合 dex。
-    jar_tool = os.path.join(JDK, "bin", "jar")
-    if os.name == "nt" and os.path.exists(jar_tool + ".exe"):
-        jar_tool += ".exe"
-    cjar = os.path.join(work, "classes.jar")
-    sh([jar_tool, "cf", cjar, "-C", cls_dir, "."])
+    # 3. dex：每个 .class 都要喂进去，否则匿名内部类不进 dex，运行到就闪退。
+    #    MainActivity 长到 12 万字符以后，匿名类有一百多个，直接拼命令行会
+    #    超过 Windows 的 8191 字符上限，d8 报「命令行太长」——改成参数文件。
     dex_dir = os.path.join(work, "dex")
     os.makedirs(dex_dir, exist_ok=True)
+    argfile = os.path.join(work, "d8args.txt")
+    # d8 的 @文件 不剥引号，加了引号会被当成路径的一部分（Illegal char <">）。
+    # 这里的路径全在 %TEMP% 下、不含空格，直接裸写。
+    io.open(argfile, "w", encoding="utf-8", newline="").write(
+        "".join('%s\n' % c for c in classes + JARS))
     sh([D8, "--release", "--min-api", "23", "--lib", ANDROID_JAR,
-        "--output", dex_dir, cjar])
+        "--output", dex_dir, "@" + argfile])
 
-    # 4. resources
+    # 4. 资源
     res_zip = os.path.join(work, "res.zip")
     sh([AAPT2, "compile", "--dir", os.path.join(src, "res"), "-o", res_zip])
 
-    # 5. link — aapt2 does not pull in assets on its own, -A is required
+    # 5. link：aapt2 默认不带 assets，必须显式 -A，否则样本音频一个都进不去
     base = os.path.join(work, "base.apk")
     assets = os.path.join(src, "assets")
     link = [AAPT2, "link", "-o", base, "--manifest", man_path,
@@ -206,46 +154,54 @@ def main():
     link.append(res_zip)
     sh(link)
 
-    # 6. drop the dex in
-    dex = os.path.join(dex_dir, "classes.dex")
-    if not os.path.exists(dex):
-        cand = [f for f in os.listdir(dex_dir) if f.endswith(".dex")]
-        if not cand:
-            raise SystemExit("d8 没有产出 dex")
-        dex = os.path.join(dex_dir, cand[0])
+    # 6. 塞 dex：d8 在方法数超限时会吐出 classes2.dex、classes3.dex，
+    #    只写 classes.dex 会让第二个 dex 里的类在运行时找不到（NoClassDefFoundError）。
+    #    加了 jcifs 之后方法数上来了，这里必须全收。
+    dexs = sorted(f for f in os.listdir(dex_dir) if f.endswith(".dex"))
+    if not dexs:
+        raise SystemExit("d8 没有产出 dex")
     with zipfile.ZipFile(base, "a", zipfile.ZIP_DEFLATED) as z:
-        z.write(dex, "classes.dex")
+        for f in dexs:
+            z.write(os.path.join(dex_dir, f), f)
 
-    # 7. align + sign
+    # 7. 对齐 + 签名
     aligned = os.path.join(work, "aligned.apk")
     sh([ZIPALIGN, "-f", "4", base, aligned])
-    out_dir = os.path.join(ROOT, "out")
-    os.makedirs(out_dir, exist_ok=True)
-    signed = os.path.join(out_dir, "%s-v%s.apk" % (FILEBASE, VER))
+    signed = os.path.join(work, "%s-v%s.apk" % (FILEBASE, VER))
     sh([APKSIGNER, "sign", "--ks", KS, "--ks-key-alias", KS_ALIAS,
         "--ks-pass", "pass:" + KS_PASS, "--key-pass", "pass:" + KS_PASS,
         "--out", signed, aligned])
 
-    # 8. self-check
+    # 8. 自检
     v = sh([APKSIGNER, "verify", "--print-certs", signed])
     badging = sh([AAPT2, "dump", "badging", signed])
     size = os.path.getsize(signed)
 
     with zipfile.ZipFile(signed) as z:
-        blob = z.read("classes.dex")
+        names = [n for n in z.namelist() if n.endswith(".dex")]
+        blob = b"".join(z.read(n) for n in names)
     got = {n: (n.encode() in blob) for n in CLASSES}
+    os.makedirs(OUT, exist_ok=True)
+    final = os.path.join(OUT, os.path.basename(signed))
+    if os.path.exists(final):
+        os.remove(final)
+    shutil.copy2(signed, final)
 
     print("=" * 58)
-    print("产物：%s" % signed)
-    print("体积：%s B (%.1f MB)" % (size, size / 1048576.0))
+    print("产物：%s" % final)
+    print("体积：{:,} B ({:.1f} KB)".format(size, size / 1024.0))
     for line in badging.splitlines():
         if line.startswith(("package:", "sdkVersion", "targetSdkVersion",
                             "uses-permission", "application-label")):
             print("  " + line.strip())
-    print("签名：OK" if "Signer #1" in v else "签名：可疑")
+    print("签名：" + ("OK" if "Signer #1" in v else "FAIL"))
+    for line in v.splitlines():
+        if "certificate DN" in line:
+            print("  " + line.strip())
     for n in CLASSES:
-        print("  类 %-16s %s" % (n.rsplit("/", 1)[-1], "在" if got[n] else "缺 !"))
-    return signed
+        print("  类 %-14s %s" % (n.split("/")[-1], "在" if got[n] else "【缺失】"))
+    if not all(got.values()):
+        raise SystemExit("有类没进 dex，包不能用")
 
 
 if __name__ == "__main__":

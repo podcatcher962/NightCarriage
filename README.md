@@ -83,13 +83,16 @@ point it at.
   tap one to jump back, long-press to delete.
 
     ![Marks and timer on the player bar](docs/shot-player.png)
-- **Network locations (WebDAV).** Long recordings usually live on a PC or a NAS — no need to copy
-  them onto the phone first. "＋ Network location" at the bottom of My Recordings asks for a URL,
-  a user and a password; once connected it becomes a card just like a local folder, and it sorts,
-  favourites and joins playlists the same way. Sub-folders are walked level by level.
+- **Network locations (WebDAV / SMB).** Long recordings usually live on a PC or a NAS — no need to
+  copy them onto the phone first. "＋ Network location" on My Recordings asks for a URL, a user and
+  a password; once connected it becomes a card just like a local folder, and it sorts, favourites
+  and joins playlists the same way. Sub-folders are walked level by level (two deep).
+  Two address forms work: `http://` for WebDAV, `smb://PC-IP/SHARE` for a Windows shared folder.
   Dragging the seek bar asks the server for that very byte range (a tiny loopback proxy inside the
-  app adds the credentials the player can't send), so it does not re-download from the start, and
-  resume still works after the process is killed. SMB is not done yet.
+  app adds the credentials the player can't send), so it does not re-download from the start — for
+  SMB it is a random read: seeking to one hour resumed at byte 28.5 MB. Resume still works after
+  the process is killed. Errors are split three ways: wrong password, wrong share or folder,
+  cannot reach it.
 - **Export to a PC, hand it to YanZha.** Long-press a track for "Export this track", or the source
   menu for "Export all". Audio is copied to `Download/夜车厢/导出/<source>/` as `01 - title`,
   so same-named tracks never collide, with a `清单.txt` alongside it: source, time, each title,
@@ -157,13 +160,24 @@ few seconds on an older phone; it runs in the background and shows a line of tex
 
 ## Build from source
 
-The project avoids Gradle on purpose — it is seven Java files and a handful of resources, and a
+The project avoids Gradle on purpose — it is thirteen Java files and a handful of resources, and a
 hand-rolled `javac → d8 → aapt2 → apksigner` chain builds it in a few seconds.
 
 Requirements:
 
 - JDK 17
 - Android SDK with `build-tools;34.0.0` and `platforms;android-34`
+- three jars in `libs/` for SMB (binaries are not shipped here):
+
+| File | Where from |
+|---|---|
+| `jcifs-ng-2.1.10.jar` | Maven Central `eu.agno3.jcifs:jcifs-ng:2.1.10` |
+| `slf4j-api-1.7.36.jar` | Maven Central `org.slf4j:slf4j-api:1.7.36` |
+| `bc-min.jar` | `python tools/make_bc_min.py bcprov.jar libs/bc-min.jar` |
+
+`bc-min.jar` keeps only the slice of ASN.1 that jcifs needs for NTLMv2 — Android ships a
+BouncyCastle provider but no asn1 package, and the full bcprov is 8 MB, not worth the dex size.
+Building works without `libs/` too: `build_apk.py` skips them, only SMB is unavailable at runtime.
 
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk

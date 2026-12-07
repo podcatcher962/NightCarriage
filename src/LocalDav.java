@@ -63,11 +63,12 @@ public class LocalDav {
         return port;
     }
 
-    /** 远端地址 → 给播放器用的本地地址。非 http(s) 原样返回 */
+    /** 远端地址 → 给播放器用的本地地址。非 http(s)/smb 原样返回 */
     public String localize(String remote) {
         if (remote == null) return null;
         String r = remote.toLowerCase(Locale.US);
-        if (!r.startsWith("http://") && !r.startsWith("https://")) return remote;
+        boolean smb = r.startsWith("smb://");
+        if (!smb && !r.startsWith("http://") && !r.startsWith("https://")) return remote;
         int p = port();
         if (p <= 0) return remote;          // 代理起不来就直连，能播不能带认证
         return "http://127.0.0.1:" + p + "/s/" + token + "/" + b64url(remote);
@@ -152,6 +153,10 @@ public class LocalDav {
             }
 
             String[] auth = Library.authFor(app, remote);
+            if (SmbNet.isSmb(remote)) {
+                serveSmb(cs, remote, auth, from, to, method);
+                return;
+            }
             up = NetDav.request("GET", remote, auth == null ? null : auth[0],
                     auth == null ? null : auth[1], from, to, null);
 
@@ -243,6 +248,77 @@ public class LocalDav {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /**
+     * SMB 走这条路：远端不是 HTTP，没法像 WebDAV 那样把上游响应抄一遍，
+     * 就自己组 206。SmbRandomAccessFile 能 seek，所以拖进度条只是换个偏移，
+     * 不用把前面那段重新读一遍。
+     */
+    private void serveSmb(Socket cs, String remote, String[] auth,
+                          long from, long to, String method) {
+        SmbNet.Sess s = null;
+        try {
+            s = SmbNet.open(remote, auth == null ? null : auth[0],
+                    auth == null ? null : auth[1], from < 0 ? 0 : from);
+            long total = s.total;
+            if (total <= 0) {
+                send(cs, 404, "empty");
+                return;
+            }
+            long start = from < 0 ? 0 : from;
+            if (start > total) start = total;
+            long end = to >= 0 ? Math.min(to, total - 1) : total - 1;
+            long len = end - start + 1;
+
+            StringBuilder h = new StringBuilder();
+            h.append("HTTP/1.1 206 Partial Content\r\n");
+            h.append("Content-Type: ").append(mimeOf(remote)).append("\r\n");
+            h.append("Accept-Ranges: bytes\r\n");
+            h.append("Content-Range: bytes ").append(start).append('-')
+                    .append(end).append('/').append(total).append("\r\n");
+            h.append("Content-Length: ").append(len).append("\r\n");
+            h.append("Connection: close\r\n\r\n");
+
+            OutputStream os = cs.getOutputStream();
+            os.write(h.toString().getBytes("UTF-8"));
+            if ("HEAD".equals(method)) {
+                os.flush();
+                return;
+            }
+
+            byte[] buf = new byte[32 * 1024];
+            long sent = 0;
+            while (sent < len) {
+                int want = (int) Math.min(buf.length, len - sent);
+                int n = s.read(buf, 0, want);
+                if (n <= 0) break;
+                os.write(buf, 0, n);
+                sent += n;
+            }
+            os.flush();
+            Log.i(TAG, "SMB 代理 " + start + "-" + end + " / " + total);
+        } catch (Throwable e) {
+            String m = String.valueOf(e.getMessage());
+            if (m.indexOf("Broken pipe") < 0 && m.indexOf("reset") < 0
+                    && m.indexOf("Socket closed") < 0) {
+                Log.w(TAG, "SMB 代理失败：" + e);
+                send(cs, 502, "smb");
+            }
+        } finally {
+            if (s != null) s.close();
+        }
+    }
+
+    /** 只判后缀，够用：播放器认 container 是看内容的，这里的 type 只是礼貌 */
+    private static String mimeOf(String u) {
+        String s = u == null ? "" : u.toLowerCase(Locale.US);
+        if (s.endsWith(".m4a") || s.endsWith(".m4b") || s.endsWith(".aac")
+                || s.endsWith(".mp4")) return "audio/mp4";
+        if (s.endsWith(".flac")) return "audio/flac";
+        if (s.endsWith(".wav")) return "audio/wav";
+        if (s.endsWith(".ogg") || s.endsWith(".opus")) return "audio/ogg";
+        return "audio/mpeg";
     }
 
     private void send(Socket cs, int code, String msg) {

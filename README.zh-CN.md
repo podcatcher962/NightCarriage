@@ -69,11 +69,14 @@
   再点一次取消；长按列出这条上所有标记，点一下跳回去，长按删掉。
 
     ![播放条上的标记与定时](docs/shot-player.png)
-- **网络位置（WebDAV）。** 长录音本来就在电脑或 NAS 上，不必先拷进手机。
-  「我的录音」底部「＋ 网络位置」，填地址、账号、密码，连上就是一张卡，
-  和本地文件夹一样能排序、收藏、加进播放列表。子目录会一层层走进去。
+- **网络位置（WebDAV / SMB）。** 长录音本来就在电脑或 NAS 上，不必先拷进手机。
+  「我的录音」右上角「＋ 网络位置」，填地址、账号、密码，连上就是一张卡，
+  和本地文件夹一样能排序、收藏、加进播放列表。子目录会一层层走进去（到两层）。
+  地址两种都认：WebDAV 用 `http://` 开头，Windows 共享用 `smb://电脑IP/共享名`。
   拖进度条是直接向远端要那一段（App 内起了一个只监听本机的代理替播放器加认证），
-  不是从头下到那儿；断点续听照旧，杀进程重开也接得上。SMB 还没做。
+  不是从头下到那儿；SMB 走随机读，实测跳到 1 小时是从第 28.5 MB 接着取。
+  断点续听照旧，杀进程重开也接得上。
+  错误分三类说清楚：账号密码不对 / 共享名或目录写错 / 连不上。
 - **导出到电脑，交给言札转写。** 曲目长按「导出这段」，或来源菜单「全部导出」，
   音频会复制到 `Download/夜车厢/导出/<来源名>/`，按 `01 - 曲名` 编号，
   同名不覆盖。同目录附一份 `清单.txt`：来源、时间、每条曲名、时长，
@@ -132,13 +135,24 @@
 
 ## 自己编译
 
-这个工程故意不用 Gradle：就七个 Java 文件加几个资源，`javac → d8 → aapt2 → apksigner`
+这个工程故意不用 Gradle：就十三个 Java 文件加几个资源，`javac → d8 → aapt2 → apksigner`
 一条手工链几秒钟出包。
 
 需要：
 
 - JDK 17
 - Android SDK，含 `build-tools;34.0.0` 与 `platforms;android-34`
+- SMB 要三个 jar，放在 `libs/` 下（仓库不带二进制）：
+
+| 文件 | 来源 |
+|---|---|
+| `jcifs-ng-2.1.10.jar` | Maven Central `eu.agno3.jcifs:jcifs-ng:2.1.10` |
+| `slf4j-api-1.7.36.jar` | Maven Central `org.slf4j:slf4j-api:1.7.36` |
+| `bc-min.jar` | `python tools/make_bc_min.py bcprov.jar libs/bc-min.jar` |
+
+`bc-min.jar` 只留 jcifs 算 NTLMv2 要用的那一小块 ASN.1：Android 自带的 org.bouncycastle
+只有 provider、没有 asn1 包，而整包 bcprov 八兆多，dex 化之后不值。
+没有 `libs/` 也能编——`build_apk.py` 会跳过，只是 SMB 那条路在运行时不可用。
 
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk
