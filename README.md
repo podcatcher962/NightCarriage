@@ -101,6 +101,10 @@ point it at.
   Writing to public storage goes through MediaStore, so the app still requests **no storage
   permission at all**; Android 9 and older fall back to the app's own external directory,
   which a USB cable can still reach.
+- **Hand a track over from another app.** Long-press an mp3 in the file manager, tap
+  "Open with Night Carriage", and it starts playing. What arrives is a `content://` URI,
+  not a path -- that URI carries a one-off read grant from the sender, so the app still
+  needs no storage permission. That one track is played only; it is not added to a list.
 - **Resume.** Each recording remembers where you stopped. Close the app, reboot, or let the system
   clear it from memory — tap the same recording and it carries on.
 - **Draggable progress bar.** Jump anywhere in a track.
@@ -111,12 +115,13 @@ point it at.
 
 ## Measured in this build
 
-Numbers from the 1.9.1 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
+Numbers from the 1.10.1 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 
 | | |
 |---|---|
-| APK | 93,829,431 B (89.5 MiB), versionCode 19100, minSdk 23 |
-| Storage permissions | none — `aapt2 dump permissions` is line-for-line identical to 1.8.0 (network, wake lock, notifications, package install) |
+| APK | 94,189,879 B (89.8 MiB), versionCode 20001, minSdk 23 |
+| Storage permissions | none — `aapt2 dump badging` lists only INTERNET, ACCESS_NETWORK_STATE, WAKE_LOCK, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, REQUEST_INSTALL_PACKAGES and REQUEST_IGNORE_BATTERY_OPTIMIZATIONS |
+| Hand-over from another app | long-pressed an mp3 in Sextant, tapped "Open with Night Carriage" → played straight away, progress bar read `0:03 / 0:03` (that sample really is three seconds) |
 | Network location | connected to a local WebDAV (3 files + 1 sub-folder) → 4 entries listed, the one inside the sub-folder included |
 | Seek on network | jumped to 600 s after start; proxy log shows `Range: bytes=5084228-` straight to the server, playback continued to 611 s |
 | Resume on network | played to 606 s, `force-stop`, reopened → resumed at 606 s |
@@ -138,7 +143,7 @@ Numbers from the 1.9.1 build, tested on a Redmi K80 (Android 15, MIUI/HyperOS):
 | Media session | `dumpsys media_session` reports the media button session as `cn.lanlan.yeche/yeche`; the shade shows the system media card with prev / pause / next |
 | Stop after track | jumped to 1:58:30, set the option, went to PAUSED at 1:59:59 instead of looping |
 | Marks | dropped at 5:23, star turned solid; still matched at 5:28 (±8 s window) |
-| About page | two buttons under the version: "Open the GitHub repository" (hands the official URL to the browser) and "Check for updates"; the body also prints the official address as selectable text |
+| About page | three buttons under the version: "Open the GitHub repository", "More apps by Lanlan" (hands https://podcatcher962.github.io/ to the browser) and "Check for updates"; the body also prints both addresses as selectable text, and `openUrl` refuses anything outside those two hosts |
 | Newer than the release | with 1.9.1 installed while 1.9.0 is the latest release, "Check for updates" reports that this build is newer than the official one and points back to the repository, instead of claiming it is up to date |
 | Version check | `aapt2 dump badging` reads versionName 1.9.1 / versionCode 19100, and `classes.dex` contains the new strings. Note the APK is byte-for-byte the same size as 1.9.0 — the dex grew but zipalign padding absorbed it, so file size is not a usable "did it rebuild" check |
 

@@ -41,6 +41,7 @@ public class T {
             "net_head", "net_add", "net_url", "net_url_hint", "net_user", "net_user_hint",
             "net_pass", "net_pass_hint", "net_connecting", "net_bad_auth", "net_unreach",
             "net_not_dav", "net_empty", "net_refresh", "net_need_url", "net_hint",
+            "open_site",
     };
 
     private static final String[] ZH = {
@@ -123,6 +124,7 @@ public class T {
             "这个地址既不是 WebDAV，也不是 SMB 共享", "这个目录里没有音频文件", "刷新",
             "地址不能为空",
             "音频留在服务器上，不占手机空间；拖进度条也能跳。",
+            "兰兰软件集 · 看更多小工具",
     };
 
     private static final String[] EN = {
@@ -218,6 +220,7 @@ public class T {
             "That address is neither a WebDAV server nor an SMB share", "No audio files in that folder", "Refresh",
             "The address can't be empty",
             "Audio stays on the server, so it takes no space on the phone. Seeking works too.",
+            "More apps by Lanlan",
     };
 
     public static String s(String k) {

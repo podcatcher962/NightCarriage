@@ -483,6 +483,7 @@ public class PlayerService extends Service {
             flipStart();
             push();
         } catch (Throwable e) {
+            android.util.Log.w("YeChe", "playAt " + u + " : " + e, e);
             curTitle = T.s("err") + ": " + title;
             playing = false;
             push();

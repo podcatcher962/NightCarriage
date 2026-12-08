@@ -174,6 +174,8 @@ public class MainActivity extends Activity {
         final int play = in == null ? -1 : in.getIntExtra("play", -1);
         final int sleep = in == null ? -1 : in.getIntExtra("sleep", -1);
         final String open = in == null ? null : in.getStringExtra("open");
+        // 外部送来一个音频文件直接播（Sextant 里长按「用夜车厢打开」就是这么进来的）
+        final String playFile = in == null ? null : in.getStringExtra("playfile");
         final String imp = in == null ? null : in.getStringExtra("imp");
         // 自测用：--ei seek 1188000 --ei stoptrack 1，省得为了验结尾等二十分钟
         final int seek = in == null ? -1 : in.getIntExtra("seek", -1);
@@ -259,6 +261,8 @@ public class MainActivity extends Activity {
                     render();
                 }
                 if (play >= 0 && play < samples.size()) startTrack(samples.get(play));
+                // 外部文件：不进曲库，放完就完，免得库里多出来历不明的一条
+                if (playFile != null) playExternal(playFile);
                 // 自测用：--ei plplay 0 打开第一个播放列表并从第 0 条起播
                 if (plPlay >= 0) {
                     List<Library.Source> pls = lib.playlists();
@@ -335,6 +339,18 @@ public class MainActivity extends Activity {
         }, 600);
     }
 
+    /**
+     * Sextant 用 CLEAR_TOP 拉起本应用时会走到这里：已有实例被复用，
+     * onCreate 不会再跑，所以 playfile 得在这里再接一次。
+     */
+    @Override
+    protected void onNewIntent(Intent in) {
+        super.onNewIntent(in);
+        setIntent(in);
+        String pf = in == null ? null : in.getStringExtra("playfile");
+        if (pf != null) playExternal(pf);
+    }
+
     /** 支持 / 截图用的入口：am start -e open menu|timer|dock|marks|battery|update|help */
     private void openPanel(String open) {
         if ("menu".equals(open)) showMenu();
@@ -345,6 +361,8 @@ public class MainActivity extends Activity {
         else if ("update".equals(open)) checkUpdate();
         // 自测用：MIUI 封了 adb 模拟点击，验证「打开 GitHub 仓库」只能靠参数
         else if ("repo".equals(open)) openUrl(REPO_PAGE);
+        // 同上，验证「兰兰软件集」那个按钮
+        else if ("site".equals(open)) openUrl(SITE_PAGE);
         // 截图与自测用：MIUI 把 adb 的模拟点击封了，只能靠参数直接进页
         else if ("tracks".equals(open)) {
             if (!lib.sources.isEmpty()) openSource(lib.sources.get(0).key);
@@ -2494,8 +2512,27 @@ public class MainActivity extends Activity {
     private static final String REPO_PAGE =
             "https://github.com/" + Update.REPO;
 
+    /** 兰兰软件集（作者写的全部小工具）。同样写死，不接外部传参 */
+    private static final String SITE_PAGE =
+            "https://podcatcher962.github.io/";
+
+    /**
+     * 只放行自家两个域：仓库页与软件集。
+     * 地址全部写死在代码里，不接任何外部传进来的参数——否则改过的包可以把
+     * 「打开 GitHub 仓库」指向任意站点，用户看不出差别。
+     */
+    private static boolean ownUrl(String u) {
+        if (u == null) return false;
+        return u.startsWith("https://github.com/podcatcher962/")
+                || u.startsWith("https://podcatcher962.github.io/");
+    }
+
     /** 交给浏览器打开官方页面。装回官方版靠它 */
     private void openUrl(String u) {
+        if (!ownUrl(u)) {
+            toast(T.s("err"));
+            return;
+        }
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -2658,6 +2695,13 @@ public class MainActivity extends Activity {
                 public void run() {
                     close();
                     openUrl(REPO_PAGE);
+                }
+            }));
+            // 作者还写了别的小工具，给一条能点的路
+            card.addView(mrow(T.s("open_site"), false, new Runnable() {
+                public void run() {
+                    close();
+                    openUrl(SITE_PAGE);
                 }
             }));
             card.addView(mrow(T.s("check_update"), true, new Runnable() {
@@ -3505,6 +3549,53 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- 播放
 
     /** 把当前页的整个清单交给服务：上一段/下一段就在这清单里走 */
+    /**
+     * 播一个外部送进来的文件（Sextant 长按「用夜车厢打开」）。
+     *
+     * 不进曲库、不记来源：用户只是要听这一条，没必要在库多出一份
+     * 来历不明的东西，删的时候还要再找一遍。
+     */
+    private void playExternal(String path) {
+        if (path == null || path.length() == 0) return;
+        // Sextant 递过来的是 content:// URI（带着一次性读授权）。
+        // 夜车厢自己没有整盘读取权限——它一直走 SAF——所以给绝对路径反而读不到，
+        // 只有 URI 这条路拿得到别人的文件。
+        String u;
+        String nm;
+        if (path.startsWith("content://") || path.startsWith("file://")) {
+            u = path;
+            nm = Uri.decode(u);
+            int sl = nm.lastIndexOf('/');
+            if (sl >= 0) nm = nm.substring(sl + 1);
+        } else {
+            java.io.File f = new java.io.File(path);
+            if (!f.isFile() || !f.canRead()) {
+                toast(Theme.lang.equals("en") ? "That file is gone" : "那个文件已经不在了");
+                return;
+            }
+            u = Uri.fromFile(f).toString();
+            nm = f.getName();
+        }
+        if (nm == null || nm.length() == 0) nm = path;
+        askNotify();
+        ArrayList<String> us = new ArrayList<String>();
+        ArrayList<String> ts = new ArrayList<String>();
+        us.add(u);
+        ts.add(nm);
+        Intent si = new Intent(this, PlayerService.class);
+        si.putStringArrayListExtra("uris", us);
+        si.putStringArrayListExtra("titles", ts);
+        si.putExtra("index", 0);
+        si.putExtra("mode", modeFromPref());
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(si);
+        else startService(si);
+        // 服务是异步起来的，条子上的标题晚一拍才读得到
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() { refreshBar(); }
+        }, 600);
+    }
+
     private void startTrack(Library.Track tr) {
         askNotify();
         List<Library.Track> src = new ArrayList<Library.Track>(view);
